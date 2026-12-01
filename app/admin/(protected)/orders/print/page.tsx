@@ -575,7 +575,7 @@ function PrintContent() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-200 text-slate-900 print:bg-white print:text-black">
+    <div className="min-h-screen bg-slate-200 text-slate-900 print:bg-white print:text-black print:min-h-0 print:m-0 print:p-0">
       {/* ─────────────────────────────────────────────────────────────────────────────
           PRINT STYLESHEET (Configured specifically for 58mm thermal sticker paper rolls)
       ───────────────────────────────────────────────────────────────────────────── */}
@@ -601,10 +601,14 @@ function PrintContent() {
 
           html,
           body {
+            display: block !important;
             background: #ffffff !important;
             color: #000000 !important;
             margin: 0 !important;
             padding: 0 !important;
+            min-height: 0 !important;
+            height: auto !important;
+            overflow: visible !important;
             width: ${paperFormat === "a4" ? "100%" : paperFormat === "58mm" ? "58mm" : "50.8mm"} !important;
             font-family: var(--font-roboto), Roboto, var(--font-anek-bangla), "Anek Bangla", "Noto Sans Bengali", -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif !important;
           }
@@ -613,6 +617,28 @@ function PrintContent() {
           .print-control-bar,
           .tear-guide-screen {
             display: none !important;
+          }
+
+          .print-canvas-wrapper {
+            transform: none !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            margin: 0 !important;
+            padding: 0 !important;
+          }
+
+          .print-sticker-item {
+            margin: 0 !important;
+            padding: 0 !important;
+            page-break-after: always !important;
+            break-after: page !important;
+            page-break-inside: avoid !important;
+            break-inside: avoid !important;
+          }
+
+          .print-sticker-item:last-child {
+            page-break-after: auto !important;
+            break-after: auto !important;
           }
 
           /* Thermal Sticker Container for Print */
@@ -627,10 +653,8 @@ function PrintContent() {
               : paperFormat === "2inch"
               ? "48mm"
               : "100%"} !important;
-            margin: 0 auto !important;
-            padding: 1.5mm 0.8mm 2mm 0.8mm !important;
-            page-break-after: always !important;
-            break-after: page !important;
+            margin: ${paperFormat === "a4" ? "0" : "0 auto"} !important;
+            padding: ${paperFormat === "a4" ? "0" : "0mm 0.8mm 2mm 0.8mm"} !important;
             page-break-inside: avoid !important;
             break-inside: avoid !important;
             border: none !important;
@@ -971,7 +995,7 @@ function PrintContent() {
       {/* ─────────────────────────────────────────────────────────────────────────────
           PREVIEW CANVAS / THERMAL ROLL HOLDER
       ───────────────────────────────────────────────────────────────────────────── */}
-      <main className="py-8 px-4 flex flex-col items-center justify-start min-h-[calc(100vh-110px)]">
+      <main className="py-8 px-4 flex flex-col items-center justify-start min-h-[calc(100vh-110px)] print:block print:p-0 print:m-0 print:min-h-0">
         {/* Held / Override Notice Banner (Screen only) */}
         {includeHeld && (
           <div className="print-control-bar mb-4 text-xs bg-amber-50 border border-amber-300 text-amber-950 rounded-xl px-4 py-2.5 max-w-2xl flex flex-wrap items-center justify-between gap-2 shadow-xs">
@@ -1012,7 +1036,7 @@ function PrintContent() {
             transformOrigin: "top center",
             transition: "transform 0.15s ease",
           }}
-          className={`space-y-8 print:space-y-0 print:transform-none ${
+          className={`print-canvas-wrapper space-y-8 print:space-y-0 ${
             printableOrders.length === 0 ? "w-full max-w-lg" : getContainerWidth()
           }`}
         >
@@ -1082,7 +1106,7 @@ function PrintContent() {
             const qrDataUrl = qrDataUrls[storeConfig.website] || "";
 
             return (
-              <div key={order.id} className="relative">
+              <div key={order.id} className="relative print-sticker-item">
                 {/* ─────────────────────────────────────────────────────────────────
                     2-INCH / 58MM THERMAL STICKER TICKET
                 ───────────────────────────────────────────────────────────────── */}

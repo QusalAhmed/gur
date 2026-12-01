@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { createPortal } from "react-dom";
 import {
   ResponsiveDialog as Dialog,
   ResponsiveDialogContent as DialogContent,
@@ -342,28 +343,33 @@ export function OrderChecklistDialog({
             margin: 0mm !important;
           }
 
-          /* Hide everything except the thermal checklist print container */
-          body * {
-            visibility: hidden !important;
+          html,
+          body {
+            display: block !important;
+            background: #ffffff !important;
+            color: #000000 !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            min-height: 0 !important;
+            height: auto !important;
+            width: 58mm !important;
+            overflow: visible !important;
           }
 
-          #order-checklist-thermal-print,
-          #order-checklist-thermal-print * {
-            visibility: visible !important;
+          /* Hide everything except the thermal checklist print container */
+          body > *:not(#order-checklist-thermal-print) {
+            display: none !important;
           }
 
           #order-checklist-thermal-print {
             display: block !important;
-            position: absolute !important;
-            left: 0 !important;
-            top: 0 !important;
+            position: static !important;
             width: 54mm !important;
             max-width: 54mm !important;
             margin: 0 auto !important;
-            padding: 2mm 1mm 4mm 1mm !important;
+            padding: 0mm 1mm 4mm 1mm !important;
             background: #ffffff !important;
             color: #000000 !important;
-            z-index: 999999 !important;
             font-family: var(--font-roboto), Roboto, var(--font-anek-bangla), "Anek Bangla", "Noto Sans Bengali", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
@@ -372,11 +378,12 @@ export function OrderChecklistDialog({
       `}</style>
 
       {/* Dedicated Hidden Container for 58mm Thermal Roll Printing */}
-      <div
-        id="order-checklist-thermal-print"
-        className="hidden"
-        aria-hidden="true"
-      >
+      {createPortal(
+        <div
+          id="order-checklist-thermal-print"
+          className="hidden"
+          aria-hidden="true"
+        >
         <div style={{ textAlign: "center", marginBottom: "4px" }}>
           {displayLogo && (
             <img
@@ -463,7 +470,9 @@ export function OrderChecklistDialog({
           <div>Packer: ________________________</div>
           <div style={{ marginTop: "4px" }}>Verified: ______________________</div>
         </div>
-      </div>
+      </div>,
+      document.body
+      )}
 
       {/* Screen Interactive Dialog */}
       <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
