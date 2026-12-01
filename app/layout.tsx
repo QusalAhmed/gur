@@ -7,7 +7,6 @@ import { QueryProvider } from "@/components/providers/query-provider";
 import { StoreProvider } from "@/components/providers/store-provider";
 import { Toaster } from "sonner";
 import { FacebookPixelTracker } from "@/components/providers/facebook-pixel-tracker";
-import { InAppBrowserPrompt } from "@/components/in-app-browser-prompt";
 import { FB_PIXEL_ID } from "@/lib/facebook-pixel";
 import { getCachedSeoSettings } from "@/lib/seo-settings";
 import { SeoGlobalScripts } from "@/components/seo-global-scripts";
@@ -138,7 +137,6 @@ export default function RootLayout({
           <QueryProvider>
             <FacebookPixelTracker />
             {children}
-            <InAppBrowserPrompt />
             <SpeedInsights />
             {process.env.NODE_ENV === "development" && <TextCopier />}
             <Toaster position="top-right" richColors closeButton />

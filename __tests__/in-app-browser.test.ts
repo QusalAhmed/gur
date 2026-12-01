@@ -1,11 +1,7 @@
 import { describe, it, expect } from "vitest";
-import {
-  detectInAppBrowser,
-  buildAndroidIntentUrl,
-  sanitizeRedirectTarget,
-} from "@/lib/in-app-browser";
+import { detectInAppBrowser } from "@/lib/in-app-browser";
 
-describe("in-app-browser detection and breakout", () => {
+describe("in-app-browser detection", () => {
   const UA_FB_ANDROID =
     "Mozilla/5.0 (Linux; Android 13; SM-S908B Build/TP1A.220624.014; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/115.0.5790.166 Mobile Safari/537.36 [FB_IAB/FB4A;FBAV/427.0.0.30.67;]";
 
@@ -79,68 +75,6 @@ describe("in-app-browser detection and breakout", () => {
       expect(res.isInApp).toBe(false);
       expect(res.browserType).toBe(null);
       expect(res.isIOS).toBe(true);
-    });
-  });
-
-  describe("buildAndroidIntentUrl", () => {
-    it("builds Chrome intent URL with package and fallback", () => {
-      const url = "https://khatikhejurgur.shop/products/khejurer-patali-gur?ref=fb_ad";
-      const intent = buildAndroidIntentUrl(url, { forceChrome: true });
-
-      expect(intent).toContain("intent://khatikhejurgur.shop/products/khejurer-patali-gur?ref=fb_ad#Intent;");
-      expect(intent).toContain("scheme=https;");
-      expect(intent).toContain("package=com.android.chrome;");
-      expect(intent).toContain(`S.browser_fallback_url=${encodeURIComponent(url)};`);
-      expect(intent.endsWith(";end")).toBe(true);
-    });
-
-    it("builds generic browsable intent when forceChrome is false", () => {
-      const url = "https://khatikhejurgur.shop/checkout";
-      const intent = buildAndroidIntentUrl(url, { forceChrome: false });
-
-      expect(intent).toContain("intent://khatikhejurgur.shop/checkout#Intent;");
-      expect(intent).toContain("action=android.intent.action.VIEW;");
-      expect(intent).toContain("category=android.intent.category.BROWSABLE;");
-      expect(intent).not.toContain("package=com.android.chrome;");
-    });
-
-    it("handles relative path correctly", () => {
-      const relative = "/product/123?utm=fb";
-      const intent = buildAndroidIntentUrl(relative);
-
-      expect(intent).toContain("intent://khatikhejurgur.shop/product/123?utm=fb#Intent;");
-      expect(intent).toContain("scheme=https;");
-    });
-  });
-
-  describe("sanitizeRedirectTarget", () => {
-    it("accepts safe relative paths", () => {
-      expect(sanitizeRedirectTarget("/products/khejurer-gur")).toBe("/products/khejurer-gur");
-      expect(sanitizeRedirectTarget("/?ref=123")).toBe("/?ref=123");
-    });
-
-    it("rejects protocol-relative URLs", () => {
-      expect(sanitizeRedirectTarget("//evil.com")).toBe("/");
-      expect(sanitizeRedirectTarget("///evil.com")).toBe("/");
-    });
-
-    it("rejects javascript: and data: URLs", () => {
-      expect(sanitizeRedirectTarget("javascript:alert(1)")).toBe("/");
-      expect(sanitizeRedirectTarget("data:text/html,<script>alert(1)</script>")).toBe("/");
-    });
-
-    it("allows full site URLs matching DEFAULT_SITE_URL", () => {
-      expect(sanitizeRedirectTarget("https://khatikhejurgur.shop/products")).toBe("https://khatikhejurgur.shop/products");
-    });
-
-    it("strips foreign origin to path if host is not allowed", () => {
-      expect(sanitizeRedirectTarget("https://evil-attacker.com/stolen-token?id=1")).toBe("/stolen-token?id=1");
-    });
-
-    it("falls back safely for null, undefined, empty", () => {
-      expect(sanitizeRedirectTarget(null)).toBe("/");
-      expect(sanitizeRedirectTarget(undefined, "/home")).toBe("/home");
-      expect(sanitizeRedirectTarget("")).toBe("/");
     });
   });
 });
