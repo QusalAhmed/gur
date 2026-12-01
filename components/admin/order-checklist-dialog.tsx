@@ -142,6 +142,19 @@ export function OrderChecklistDialog({
     setMounted(true);
   }, []);
 
+  // Sync print attribute onto <html> while checklist dialog is open
+  React.useEffect(() => {
+    if (!mounted || !isOpen) {
+      delete document.documentElement.dataset.printPage;
+      return;
+    }
+
+    document.documentElement.dataset.printPage = "checklist";
+    return () => {
+      delete document.documentElement.dataset.printPage;
+    };
+  }, [mounted, isOpen]);
+
   // Reset checked state & search whenever dialog opens or selected orders change
   React.useEffect(() => {
     if (isOpen) {
@@ -335,47 +348,12 @@ export function OrderChecklistDialog({
 
   return (
     <>
-      {/* 58mm Thermal Print Stylesheet */}
-      <style jsx global>{`
-        @media print {
-          @page {
-            size: 58mm auto;
-            margin: 0mm !important;
-          }
-
-          html,
-          body {
-            display: block !important;
-            background: #ffffff !important;
-            color: #000000 !important;
-            margin: 0 !important;
-            padding: 0 !important;
-            min-height: 0 !important;
-            height: auto !important;
-            width: 58mm !important;
-            overflow: visible !important;
-          }
-
-          /* Hide everything except the thermal checklist print container */
-          body > *:not(#order-checklist-thermal-print) {
-            display: none !important;
-          }
-
-          #order-checklist-thermal-print {
-            display: block !important;
-            position: static !important;
-            width: 54mm !important;
-            max-width: 54mm !important;
-            margin: 0 auto !important;
-            padding: 0mm 1mm 4mm 1mm !important;
-            background: #ffffff !important;
-            color: #000000 !important;
-            font-family: var(--font-roboto), Roboto, var(--font-anek-bangla), "Anek Bangla", "Noto Sans Bengali", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
-            -webkit-print-color-adjust: exact !important;
-            print-color-adjust: exact !important;
-          }
-        }
-      `}</style>
+      {/* Page size rule for 58mm rolling paper (layout styles live in globals.css) */}
+      <style
+        dangerouslySetInnerHTML={{
+          __html: "@media print { @page { size: auto; margin: 0; } }",
+        }}
+      />
 
       {/* Dedicated Hidden Container for 58mm Thermal Roll Printing */}
       {createPortal(

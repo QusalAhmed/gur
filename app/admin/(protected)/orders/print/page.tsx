@@ -505,6 +505,25 @@ function PrintContent() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [handlePrint]);
 
+  const isPrintRootMounted = !loading && !error && (isQueueMode || orders.length > 0);
+
+  // Sync print attributes onto <html> for deterministic global print CSS
+  React.useEffect(() => {
+    if (!isPrintRootMounted) {
+      delete document.documentElement.dataset.printPage;
+      delete document.documentElement.dataset.printFormat;
+      return;
+    }
+
+    document.documentElement.dataset.printPage = "orders";
+    document.documentElement.dataset.printFormat = paperFormat;
+
+    return () => {
+      delete document.documentElement.dataset.printPage;
+      delete document.documentElement.dataset.printFormat;
+    };
+  }, [isPrintRootMounted, paperFormat]);
+
   const handleCopyId = (id: string) => {
     navigator.clipboard.writeText(id);
     setCopiedId(id);
@@ -575,114 +594,20 @@ function PrintContent() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-200 text-slate-900 print:bg-white print:text-black print:min-h-0 print:m-0 print:p-0">
+    <div
+      id="orders-print-root"
+      className="min-h-screen bg-slate-200 text-slate-900 print:bg-white print:text-black print:min-h-0 print:m-0 print:p-0"
+    >
       {/* ─────────────────────────────────────────────────────────────────────────────
-          PRINT STYLESHEET (Configured specifically for 58mm thermal sticker paper rolls)
+          PAGE SIZE RULE (Valid CSS Paged Media; layout & roll styles live in globals.css)
       ───────────────────────────────────────────────────────────────────────────── */}
-      <style jsx global>{`
-        @media print {
-          @page {
-            /* 58mm roll = 58mm width, continuous auto height */
-            size: ${paperFormat === "58mm"
-                ? "58mm auto"
-                : paperFormat === "2inch"
-                ? "50.8mm auto"
-                : "A4 portrait"};
-            margin: 0mm !important;
-          }
-
-          *,
-          *:before,
-          *:after {
-            box-sizing: border-box !important;
-            -webkit-print-color-adjust: exact !important;
-            print-color-adjust: exact !important;
-          }
-
-          html,
-          body {
-            display: block !important;
-            background: #ffffff !important;
-            color: #000000 !important;
-            margin: 0 !important;
-            padding: 0 !important;
-            min-height: 0 !important;
-            height: auto !important;
-            overflow: visible !important;
-            width: ${paperFormat === "a4" ? "100%" : paperFormat === "58mm" ? "58mm" : "50.8mm"} !important;
-            font-family: var(--font-roboto), Roboto, var(--font-anek-bangla), "Anek Bangla", "Noto Sans Bengali", -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif !important;
-          }
-
-          /* Hide UI Chrome */
-          .print-control-bar,
-          .tear-guide-screen {
-            display: none !important;
-          }
-
-          .print-canvas-wrapper {
-            transform: none !important;
-            width: 100% !important;
-            max-width: 100% !important;
-            margin: 0 !important;
-            padding: 0 !important;
-          }
-
-          .print-sticker-item {
-            margin: 0 !important;
-            padding: 0 !important;
-            page-break-after: always !important;
-            break-after: page !important;
-            page-break-inside: avoid !important;
-            break-inside: avoid !important;
-          }
-
-          .print-sticker-item:last-child {
-            page-break-after: auto !important;
-            break-after: auto !important;
-          }
-
-          /* Thermal Sticker Container for Print */
-          .thermal-sticker-page {
-            width: ${paperFormat === "58mm"
-              ? "54mm"
-              : paperFormat === "2inch"
-              ? "48mm"
-              : "100%"} !important;
-            max-width: ${paperFormat === "58mm"
-              ? "54mm"
-              : paperFormat === "2inch"
-              ? "48mm"
-              : "100%"} !important;
-            margin: ${paperFormat === "a4" ? "0" : "0 auto"} !important;
-            padding: ${paperFormat === "a4" ? "0" : "0mm 0.8mm 2mm 0.8mm"} !important;
-            page-break-inside: avoid !important;
-            break-inside: avoid !important;
-            border: none !important;
-            box-shadow: none !important;
-            background: #ffffff !important;
-            color: #000000 !important;
-          }
-
-          .thermal-tear-line {
-            display: block !important;
-            border-bottom: 1.5px dotted #000000 !important;
-            margin: 1.5mm 0 1mm 0 !important;
-            padding-bottom: 0.8mm !important;
-            text-align: center !important;
-            font-size: 7.5px !important;
-            font-family: monospace !important;
-            color: #000000 !important;
-          }
-
-          .a4-page-layout {
-            page-break-after: always !important;
-            break-after: page !important;
-            padding: 10mm !important;
-            border: none !important;
-            box-shadow: none !important;
-          }
-        }
-      `}</style>
+      <style
+        dangerouslySetInnerHTML={{
+          __html: `@media print { @page { size: ${
+            paperFormat === "a4" ? "A4 portrait" : "auto"
+          }; margin: 0; } }`,
+        }}
+      />
 
       {/* ─────────────────────────────────────────────────────────────────────────────
           TOP CONTROL BAR (Hidden on Print)
@@ -1117,10 +1042,10 @@ function PrintContent() {
                     minWidth: paperFormat === "a4" ? "auto" : undefined,
                   }}
                 >
-                  {/* URGENT PARCEL BANNER (High-contrast monochrome thermal safe) */}
+                  {/* URGENT PARCEL BANNER (High-contrast outline monochrome, thermal printer safe) */}
                   {order.is_urgent && (
-                    <div className="w-full bg-black text-white text-center py-0.5 px-1 mb-1 border border-black font-mono uppercase tracking-widest leading-none">
-                      <span className="font-black text-[10.5px] sm:text-[11px]">★ URGENT PARCEL ★</span>
+                    <div className="w-full bg-white text-black text-center py-1 px-1.5 mb-1.5 border-y-2 border-black font-mono uppercase tracking-widest leading-none">
+                      <span className="font-black text-[11px] sm:text-[11.5px]">★ URGENT PARCEL ★</span>
                     </div>
                   )}
 
@@ -1152,20 +1077,31 @@ function PrintContent() {
                   </header>
 
                   {/* ============================================================= */}
-                  {/* SUPPORT / HELPLINE NUMBER (SPAN FULL WIDTH OF PAGE)           */}
+                  {/* SUPPORT / HELPLINE NUMBER (SPAN FULL WIDTH, OUTLINE ONLY)     */}
                   {/* ============================================================= */}
-                  <section
-                    className="w-full bg-black text-white text-center py-0.5 px-1 my-1 rounded-xs select-all"
-                    title="Store Support Helpline"
-                  >
-                    <div className="text-[8px] font-bold tracking-widest uppercase opacity-90 leading-none mb-0.5 flex items-center justify-center gap-1">
-                      <Phone className="h-2 w-2 inline" />
-                      <span>HELPLINE</span>
-                    </div>
-                    <div className="font-mono font-black text-[13px] sm:text-[13.5px] tracking-wider leading-none whitespace-nowrap py-0.5">
-                      {storeConfig.phone}
-                    </div>
-                  </section>
+                  {(() => {
+                    const helplineText = (storeConfig.phone || "").trim();
+                    const charCount = Math.max(8, helplineText.length);
+                    const helplineCqw = (95 / (charCount * 0.6)).toFixed(2);
+                    return (
+                      <section
+                        className="w-full bg-white text-black text-center py-1 px-1 my-1.5 border-y-[1.5px] border-black select-all"
+                        style={{ containerType: "inline-size" }}
+                        title="Store Support Helpline"
+                      >
+                        <div className="text-[8px] font-bold tracking-[0.2em] uppercase text-black leading-none mb-0.5 flex items-center justify-center gap-1">
+                          <Phone className="h-2.5 w-2.5 inline stroke-[2.2]" />
+                          <span>HELPLINE</span>
+                        </div>
+                        <div
+                          className="font-mono font-black tracking-normal leading-none whitespace-nowrap text-black w-full"
+                          style={{ fontSize: `clamp(16px, ${helplineCqw}cqw, 56px)` }}
+                        >
+                          {helplineText}
+                        </div>
+                      </section>
+                    );
+                  })()}
 
                   {/* ============================================================= */}
                   {/* ORDER NUMBER & INVOICE NUMBER                                 */}
@@ -1210,28 +1146,28 @@ function PrintContent() {
                     )}
 
                     {order.sending_date && (
-                      <div className="flex items-center justify-between gap-1 text-[8.5px] font-bold px-1 py-0.5 bg-black/5 border border-black rounded-xs my-0.5">
-                        <span>SEND ON:</span>
-                        <span>{formatSendingDateDisplay(order.sending_date)}</span>
+                      <div className="flex items-center justify-between gap-1 text-[8.5px] font-bold px-1.5 py-0.5 bg-white text-black border border-black my-0.5">
+                        <span className="uppercase tracking-wider">SEND ON:</span>
+                        <span className="font-black">{formatSendingDateDisplay(order.sending_date)}</span>
                       </div>
                     )}
 
                     {(order as any).payment_method === "credit_terms" && (order as any).payment_due_date && (
-                      <div className="flex items-center justify-between gap-1 text-[8.5px] font-bold px-1 py-0.5 bg-black/5 border border-black rounded-xs my-0.5">
-                        <span>CREDIT DUE DATE:</span>
-                        <span>{String((order as any).payment_due_date)}</span>
+                      <div className="flex items-center justify-between gap-1 text-[8.5px] font-bold px-1.5 py-0.5 bg-white text-black border border-black my-0.5">
+                        <span className="uppercase tracking-wider">CREDIT DUE DATE:</span>
+                        <span className="font-black">{String((order as any).payment_due_date)}</span>
                       </div>
                     )}
                   </section>
 
                   {/* Delivery Note for delivery man */}
                   {order.notes && order.notes.filter((n) => n.type === "delivery").length > 0 && (
-                    <div className="p-1 my-1 bg-black/5 border border-black text-[8.5px] rounded-xs">
-                      <span className="font-black uppercase text-[8px] flex items-center gap-1 font-mono">
+                    <div className="p-1.5 my-1.5 bg-white text-black border border-black border-l-[2.5px] text-[8.5px]">
+                      <span className="font-black uppercase text-[8px] flex items-center gap-1 font-mono tracking-wider pb-0.5 border-b border-dashed border-black/50">
                         <Truck className="h-2.5 w-2.5 shrink-0 inline text-black" />
-                        <span>DELIVERY INSTRUCTIONS (FOR DELIVERY MAN):</span>
+                        <span>DELIVERY INSTRUCTIONS:</span>
                       </span>
-                      <div className="space-y-0.5 mt-0.5">
+                      <div className="space-y-0.5 mt-1">
                         {order.notes.filter((n) => n.type === "delivery").map((n) => (
                           <p key={n.id} className="text-black font-bold leading-tight">
                             • {n.text}
@@ -1258,12 +1194,12 @@ function PrintContent() {
 
                           return (
                             <div key={it.id || idx} className="py-0.5 space-y-0">
-                              {/* Product Name & Quantity Badge */}
-                              <div className="flex items-start justify-between gap-1">
+                              {/* Product Name & Quantity Box (White background + crisp black outline) */}
+                              <div className="flex items-start justify-between gap-1.5">
                                 <span className="font-bold text-[10px] sm:text-[10.5px] leading-tight text-black break-words flex-1">
                                   {idx + 1}. {banglaName}
                                 </span>
-                                <span className="font-mono font-black bg-black text-white px-1 py-0.2 rounded-xs text-[9px] shrink-0 leading-tight">
+                                <span className="font-mono font-black bg-white text-black border-[1.5px] border-black px-1.5 py-0.5 text-[13px] sm:text-[14px] shrink-0 leading-none min-w-[26px] text-center tabular-nums">
                                   {it.quantity}
                                 </span>
                               </div>
