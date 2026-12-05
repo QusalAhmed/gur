@@ -4268,7 +4268,6 @@ export function OrdersClient() {
         geoDistricts={geoDistricts}
         setGeoDistricts={setGeoDistricts}
         availableCatalogProducts={catalogProducts}
-        ordersCount={orders.length}
         showToast={showToast}
       />
 

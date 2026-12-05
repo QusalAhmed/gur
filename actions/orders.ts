@@ -359,25 +359,6 @@ async function resolveOrderIdentity(
   };
 }
 
-let _cachedOrderPrefix: string | null = null;
-async function getOrderNumberPrefixInternal(client: any): Promise<string> {
-  if (_cachedOrderPrefix) return _cachedOrderPrefix;
-  try {
-    const { data } = await client
-      .from("site_settings")
-      .select("value")
-      .eq("key", "orders.number_prefix")
-      .maybeSingle();
-    if (data?.value) {
-      _cachedOrderPrefix = String(data.value).replace(/['"]+/g, "").trim() || "MOL";
-      return _cachedOrderPrefix;
-    }
-  } catch {
-    // Fallback
-  }
-  return "MOL";
-}
-
 async function fetchRawShippingMethodsInternal(
   client: any
 ): Promise<{ id: string; name: string; is_pickup: boolean }[]> {
@@ -2062,29 +2043,6 @@ export async function createAdminOrderAction(savedOrder: Order): Promise<Order> 
       ? "partially_paid"
       : savedOrder.payment || "unpaid";
 
-  let orderNumber = savedOrder.id;
-  if (
-    orderNumber &&
-    !orderNumber.startsWith("preview") &&
-    !orderNumber.startsWith("order-")
-  ) {
-    const { data: existingOrder } = await client
-      .from("orders")
-      .select("id")
-      .eq("order_number", orderNumber)
-      .maybeSingle();
-    if (existingOrder) {
-      orderNumber = undefined as any;
-    }
-  } else {
-    orderNumber = undefined as any;
-  }
-
-  if (!orderNumber) {
-    const prefix = await getOrderNumberPrefixInternal(client);
-    orderNumber = `${prefix}-${new Date().toISOString().slice(2, 4)}${new Date().toISOString().slice(5, 7)}-${Date.now().toString().slice(-5)}`;
-  }
-
   let matchedCustomerId: string | null = null;
   const cleanEmail = cleanCustomerEmail(savedOrder.email);
   const cleanName = cleanCustomerName(customerName).slice(0, 120) || null;
@@ -2173,7 +2131,7 @@ export async function createAdminOrderAction(savedOrder: Order): Promise<Order> 
   }
 
   const createdOrder: Order = {
-    id: orderNumber,
+    id: "",
     customer: customerName,
     phone: normalizedPhone,
     alternative_phone: normalizedAltPhone,
@@ -2239,8 +2197,8 @@ export async function createAdminOrderAction(savedOrder: Order): Promise<Order> 
   };
 
   try {
+    // Omit order_number so PostgreSQL trigger trg_orders_number automatically assigns sequence.
     const dbInsertPayload: Record<string, any> = {
-      order_number: orderNumber,
       customer_id: matchedCustomerId,
       status: dbStatus,
       channel: savedOrder.channel || "phone",
@@ -2287,26 +2245,18 @@ export async function createAdminOrderAction(savedOrder: Order): Promise<Order> 
     const { data: dbData, error: dbErr } = await client
       .from("orders")
       .insert(dbInsertPayload)
-      .select()
-      .maybeSingle();
+      .select("id, order_number, public_token")
+      .single();
 
-    if (dbErr) {
-      throw new Error(dbErr.message || "Failed to create order in database");
+    if (dbErr || !dbData?.id || !dbData?.order_number) {
+      throw new Error(dbErr?.message || "Failed to create order in database");
     }
 
-    createdOrder.id = dbData?.order_number || orderNumber;
+    const orderDbId = dbData.id;
+    const orderNumber = dbData.order_number;
+    createdOrder.id = orderNumber;
     createdOrder.isFromDb = true;
-    createdOrder.public_token = dbData?.public_token;
-
-    let orderDbId = dbData?.id;
-    if (!orderDbId) {
-      const { data: fetchedOrder } = await client
-        .from("orders")
-        .select("id")
-        .eq("order_number", orderNumber)
-        .maybeSingle();
-      orderDbId = fetchedOrder?.id;
-    }
+    createdOrder.public_token = dbData.public_token;
 
     if (orderDbId && (advancePaid > 0 || finalAmountPaid > 0)) {
       try {

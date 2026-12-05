@@ -132,7 +132,6 @@ export interface OrderFormDialogProps {
   geoDistricts: DbGeoDistrict[];
   setGeoDistricts?: React.Dispatch<React.SetStateAction<DbGeoDistrict[]>>;
   availableCatalogProducts: CatalogProduct[];
-  ordersCount: number;
   showToast?: (message: string, type?: "success" | "info" | "destructive") => void;
 }
 
@@ -358,10 +357,9 @@ export function OrderFormDialog({
   geoDistricts,
   setGeoDistricts,
   availableCatalogProducts,
-  ordersCount,
   showToast,
 }: OrderFormDialogProps) {
-  const { orderPrefix, currency } = useSiteSettings();
+  const { currency } = useSiteSettings();
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   // Product Selection Modal state (internal to this dialog)
   const [isProductModalOpen, setIsProductModalOpen] = React.useState(false);
@@ -669,8 +667,6 @@ export function OrderFormDialog({
         }
 
         if (mode === "create") {
-          const prefix = orderPrefix || "MOL";
-          const newId = `${prefix}-2610-0${1085 + ordersCount}`;
           const effectiveRecipientName = valid.different_shipping_recipient
             ? (valid.shipping_recipient_name?.trim() || valid.customer.trim())
             : valid.customer.trim();
@@ -721,7 +717,7 @@ export function OrderFormDialog({
           }
 
           const createdOrder: Order = {
-            id: newId,
+            id: "",
             customer: valid.customer.trim(),
             phone: valid.phone,
             alternative_phone: valid.alternative_phone || "",
