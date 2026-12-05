@@ -58,6 +58,7 @@ interface StoreConfig {
   address: string;
   phone: string;
   website: string;
+  merchantId: string;
   logoUrl?: string;
 }
 
@@ -69,6 +70,7 @@ const DEFAULT_STORE: StoreConfig = {
   address: "Bagha, Rajshahi",
   phone: "0184-355389",
   website: DEFAULT_SITE_URL,
+  merchantId: "36746",
 };
 
 const PRODUCT_NAME_BN_MAP: Record<string, string> = {
@@ -239,7 +241,7 @@ export function formatWeightDisplay(kg: number): string {
 function PrintContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const { storeName, address, supportPhone, currencySymbol, logoUrl } = useSiteSettings();
+  const { storeName, address, supportPhone, merchantId, logoUrl } = useSiteSettings();
   const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || DEFAULT_SITE_URL).replace(/\/+$/, "");
 
   const storeConfig: StoreConfig = React.useMemo(() => ({
@@ -248,8 +250,9 @@ function PrintContent() {
     address: address || DEFAULT_STORE.address,
     phone: supportPhone || DEFAULT_STORE.phone,
     website: siteUrl,
+    merchantId: merchantId.trim(),
     logoUrl: logoUrl || "/admin-icon/icon-192.png",
-  }), [storeName, address, supportPhone, siteUrl, logoUrl]);
+  }), [storeName, address, supportPhone, siteUrl, merchantId, logoUrl]);
 
   const idsParam = searchParams.get("ids") || searchParams.get("orderId") || "";
   const isQueueMode = !idsParam.trim();
@@ -1076,12 +1079,22 @@ function PrintContent() {
                     </div>
 
                     {formattedConsignmentId && (
-                      <div
-                        className="text-center font-black text-[16px] sm:text-[17px] tracking-wider select-all py-0.5 leading-none my-0.5"
-                        title="Courier Consignment ID"
-                      >
-                        #{formattedConsignmentId}
-                      </div>
+                      <>
+                        {storeConfig.merchantId && (
+                          <div
+                            className="text-center font-bold text-[10.5px] sm:text-[11px] tracking-wide uppercase select-all pt-0.5 leading-tight"
+                            title="Merchant ID"
+                          >
+                            MERCHANT ID: {storeConfig.merchantId}
+                          </div>
+                        )}
+                        <div
+                          className="text-center font-black text-[16px] sm:text-[17px] tracking-wider select-all py-0.5 leading-none my-0.5"
+                          title="Courier Consignment ID"
+                        >
+                          #{formattedConsignmentId}
+                        </div>
+                      </>
                     )}
 
                     {totalWeightKg !== null && (

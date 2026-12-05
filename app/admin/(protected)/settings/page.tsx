@@ -68,6 +68,7 @@ export default function SettingsPage() {
   // Store Profile State
   const [storeName, setStoreName] = React.useState("Molasses Store");
   const [storeNameBn, setStoreNameBn] = React.useState("মোলাসেস স্টোর বাংলাদেশ");
+  const [merchantId, setMerchantId] = React.useState("36746");
   const [currency, setCurrency] = React.useState("BDT");
   const [supportPhone, setSupportPhone] = React.useState("+880 1700-000001");
   const [messengerUrl, setMessengerUrl] = React.useState(DEFAULT_MESSENGER_URL);
@@ -203,6 +204,9 @@ export default function SettingsPage() {
         // Store Profile
         if (data["store.name"] !== undefined) setStoreName(String(data["store.name"]));
         if (data["store.name_bn"] !== undefined) setStoreNameBn(String(data["store.name_bn"]));
+        if (data["store.merchant_id"] !== undefined) {
+          setMerchantId(String(data["store.merchant_id"] ?? ""));
+        }
         if (data["store.currency"] !== undefined) setCurrency(String(data["store.currency"]));
         if (data["store.support_phone"] !== undefined) setSupportPhone(String(data["store.support_phone"]));
         if (data["store.messenger_url"] !== undefined) {
@@ -433,6 +437,7 @@ export default function SettingsPage() {
       const payload = {
         "store.name": storeName,
         "store.name_bn": storeNameBn,
+        "store.merchant_id": merchantId.trim(),
         "store.currency": currency,
         "store.support_phone": supportPhone,
         "store.messenger_url": messengerCheck.normalized,
@@ -795,6 +800,21 @@ export default function SettingsPage() {
                       placeholder="+880 1700-000000"
                       className="font-mono"
                     />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label htmlFor="store-merchant-id" className="text-xs font-semibold">
+                      Merchant ID
+                    </label>
+                    <Input
+                      id="store-merchant-id"
+                      value={merchantId}
+                      onChange={(e) => setMerchantId(e.target.value)}
+                      placeholder="36746"
+                      className="font-mono"
+                    />
+                    <p className="text-[11px] text-muted-foreground">
+                      Shown above the Parcel ID on printed thermal invoices. Leave blank to hide.
+                    </p>
                   </div>
                   <div className="space-y-1.5">
                     <label htmlFor="store-messenger-url" className="text-xs font-semibold">

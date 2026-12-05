@@ -14,6 +14,7 @@ export interface ParsedSiteSettings {
   raw: SiteSettingsMap;
   storeName: string;
   storeNameBn: string;
+  merchantId: string;
   currency: string;
   currencySymbol: string;
   supportPhone: string;
@@ -48,6 +49,7 @@ export const SITE_SETTINGS_QUERY_KEY = ["site-settings"] as const;
 export const DEFAULT_SITE_SETTINGS: SiteSettingsMap = {
   "store.name": "Gramayon",
   "store.name_bn": "গ্রামায়ন",
+  "store.merchant_id": "36746",
   "store.currency": "BDT",
   "store.support_phone": "+880 1700-000001",
   "store.messenger_url": DEFAULT_MESSENGER_URL,
@@ -96,10 +98,16 @@ export function parseSettingsMap(raw: SiteSettingsMap = {}): Omit<ParsedSiteSett
       ? sanitizeImoUrl(raw["store.imo_url"])
       : DEFAULT_IMO_URL;
 
+  const merchantId =
+    raw["store.merchant_id"] !== undefined
+      ? String(raw["store.merchant_id"] ?? "").trim()
+      : String(DEFAULT_SITE_SETTINGS["store.merchant_id"] || "36746");
+
   return {
     raw: merged,
     storeName: String(merged["store.name"] || DEFAULT_SITE_SETTINGS["store.name"]),
     storeNameBn: String(merged["store.name_bn"] || DEFAULT_SITE_SETTINGS["store.name_bn"]),
+    merchantId,
     currency,
     currencySymbol,
     supportPhone: String(merged["store.support_phone"] || DEFAULT_SITE_SETTINGS["store.support_phone"]),

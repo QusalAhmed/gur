@@ -12,6 +12,7 @@ export interface SiteSettingsMap {
   // Store Profile
   "store.name"?: string;
   "store.name_bn"?: string;
+  "store.merchant_id"?: string;
   "store.subtitle"?: string;
   "store.currency"?: string;
   "store.support_phone"?: string;
@@ -175,6 +176,7 @@ const PUBLIC_SETTING_KEYS = new Set([
 
 const ALLOWED_SETTING_KEYS = new Set([
   ...PUBLIC_SETTING_KEYS,
+  "store.merchant_id",
   "orders.number_prefix",
   "orders.unpaid_online_expiry_minutes",
   "orders.auto_cancel_cod_hours",
@@ -312,6 +314,8 @@ export async function updateSiteSettingsAction(
           };
         }
         sanitizedEntries.push([key, normalized]);
+      } else if (key === "store.merchant_id" && value !== undefined) {
+        sanitizedEntries.push([key, String(value ?? "").trim()]);
       } else {
         sanitizedEntries.push([key, value]);
       }
