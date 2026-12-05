@@ -29,7 +29,10 @@ import {
   PauseCircle,
   PlayCircle,
   CalendarClock,
+  Sparkles,
 } from "lucide-react";
+import { lookupZipCodeAction } from "@/actions/ai-address";
+import type { ZipLookupResult } from "@/lib/gemini/zip-lookup";
 import {
   searchInquiryByRefCodeAction,
   type CustomerLookupResult,
@@ -494,12 +497,17 @@ export function OrderFormDialog({
   );
   const [isSearchingRefCode, setIsSearchingRefCode] = React.useState(false);
   const [matchedInquiry, setMatchedInquiry] = React.useState<InquiryLookupResult | null>(null);
+  const [isLookingUpZip, setIsLookingUpZip] = React.useState(false);
+  const [zipLookupHint, setZipLookupHint] = React.useState<ZipLookupResult | null>(null);
+  const [zipLookupError, setZipLookupError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     if (open) {
       const existingRef = order?.attribution?.inquiry_ref_code;
       setRefCodeInput(existingRef ? `#${existingRef}` : "");
       setMatchedInquiry(null);
+      setZipLookupHint(null);
+      setZipLookupError(null);
     }
   }, [open, order]);
 
@@ -1157,6 +1165,88 @@ export function OrderFormDialog({
     [form, geoDivisions, geoDistricts, showToast]
   );
 
+  const handleFindZipWithAi = async () => {
+    const addressLine = (form.getFieldValue("address_line") || "").trim();
+    const district = (form.getFieldValue("district") || "").trim();
+    const division = (form.getFieldValue("division") || "").trim();
+
+    if (addressLine.length + district.length + division.length < 3) {
+      const msg = "Enter a delivery address, area, or district first so AI can find the Zip code.";
+      setZipLookupError(msg);
+      setZipLookupHint(null);
+      if (showToast) showToast(msg, "info");
+      return;
+    }
+
+    setIsLookingUpZip(true);
+    setZipLookupError(null);
+
+    try {
+      const res = await lookupZipCodeAction({
+        addressLine,
+        district,
+        division,
+      });
+
+      if (!res.success || !res.data) {
+        const errMsg = res.error || "Could not determine a Zip code for this address.";
+        setZipLookupError(errMsg);
+        setZipLookupHint(null);
+        if (showToast) showToast(errMsg, "destructive");
+        return;
+      }
+
+      const result = res.data;
+      const fieldsToValidate: Array<"division" | "district" | "postal_code"> = [];
+
+      form.setFieldValue("postal_code", result.postalCode);
+      fieldsToValidate.push("postal_code");
+
+      const currentDivision = (form.getFieldValue("division") || "").trim();
+      const currentDistrict = (form.getFieldValue("district") || "").trim();
+      if (!currentDivision || !currentDistrict) {
+        const resolvedGeo = resolveGeoLocationForOrderForm(
+          result.division,
+          result.district,
+          geoDivisions,
+          geoDistricts
+        );
+        if (!currentDivision && resolvedGeo.division) {
+          form.setFieldValue("division", resolvedGeo.division);
+          fieldsToValidate.push("division");
+        }
+        if (!currentDistrict && resolvedGeo.district) {
+          form.setFieldValue("district", resolvedGeo.district);
+          fieldsToValidate.push("district");
+        }
+      }
+
+      setTimeout(() => {
+        for (const fieldName of fieldsToValidate) {
+          try {
+            form.validateField(fieldName, "change");
+          } catch {
+            // Ignore field validation edge cases
+          }
+        }
+      }, 0);
+
+      setZipLookupHint(result);
+      if (showToast) {
+        showToast(
+          `Zip ${result.postalCode}${result.areaName ? ` (${result.areaName})` : ""} applied.`,
+          "success"
+        );
+      }
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : "Failed to look up Zip code.";
+      setZipLookupError(errMsg);
+      if (showToast) showToast(errMsg, "destructive");
+    } finally {
+      setIsLookingUpZip(false);
+    }
+  };
+
   // Memoized shallow selectors to prevent unnecessary re-rendering across the form tree
   const partialPaymentSelector = React.useMemo(
     () =>
@@ -1807,21 +1897,118 @@ export function OrderFormDialog({
                             </FormFieldLabel>
                           )}
                         </form.Subscribe>
-                        <Input
-                          id="order_form_postal_code"
-                          name={field.name}
-                          value={field.state.value}
-                          onChange={(e) => field.handleChange(e.target.value)}
-                          onBlur={field.handleBlur}
-                          placeholder="e.g. 1205"
-                          maxLength={4}
-                          className="h-9 text-xs bg-background"
-                        />
+                        <div className="flex items-center gap-1.5">
+                          <Input
+                            id="order_form_postal_code"
+                            name={field.name}
+                            value={field.state.value}
+                            onChange={(e) => {
+                              field.handleChange(e.target.value);
+                              if (zipLookupError) setZipLookupError(null);
+                            }}
+                            onBlur={field.handleBlur}
+                            placeholder="e.g. 1205"
+                            maxLength={4}
+                            className="h-9 text-xs bg-background"
+                          />
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={handleFindZipWithAi}
+                            disabled={isLookingUpZip}
+                            title="Find 4-digit Bangladesh Zip code from delivery address using Gemini AI"
+                            className="h-9 px-2.5 shrink-0 text-xs border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 cursor-pointer"
+                          >
+                            {isLookingUpZip ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Sparkles className="h-3.5 w-3.5 mr-1" />
+                            )}
+                            <span>{isLookingUpZip ? "Finding..." : "Find Zip"}</span>
+                          </Button>
+                        </div>
                         <FormFieldError errors={field.state.meta.errors} />
                       </FormFieldItem>
                     )}
                   </form.Field>
                 </div>
+
+                {(zipLookupHint || zipLookupError) && (
+                  <div
+                    className={cn(
+                      "rounded-lg border px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2",
+                      zipLookupError
+                        ? "border-destructive/40 bg-destructive/10 text-destructive"
+                        : "border-amber-500/30 bg-amber-500/5 text-foreground"
+                    )}
+                  >
+                    {zipLookupError ? (
+                      <div className="flex items-center justify-between gap-2 w-full">
+                        <span>{zipLookupError}</span>
+                        <button
+                          type="button"
+                          onClick={() => setZipLookupError(null)}
+                          className="text-[11px] underline shrink-0 cursor-pointer"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    ) : zipLookupHint ? (
+                      <>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Sparkles className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                          <span className="font-medium">
+                            {zipLookupHint.areaName || "Matched area"} ({zipLookupHint.postalCode})
+                          </span>
+                          <Badge
+                            variant="outline"
+                            className="text-[10px] capitalize h-4 px-1.5"
+                          >
+                            {zipLookupHint.confidence} confidence
+                          </Badge>
+                        </div>
+                        {zipLookupHint.alternatives.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] text-muted-foreground">
+                              Alternatives:
+                            </span>
+                            {zipLookupHint.alternatives.map((alt) => (
+                              <button
+                                key={alt.postalCode}
+                                type="button"
+                                onClick={() => {
+                                  form.setFieldValue("postal_code", alt.postalCode);
+                                  setTimeout(() => {
+                                    try {
+                                      form.validateField("postal_code", "change");
+                                    } catch {
+                                      // Ignore field validation edge cases
+                                    }
+                                  }, 0);
+                                  if (showToast) {
+                                    showToast(
+                                      `Switched Zip to ${alt.postalCode} (${alt.areaName}).`,
+                                      "success"
+                                    );
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium hover:border-amber-500/50 hover:bg-amber-500/10 transition-colors cursor-pointer"
+                              >
+                                <span className="font-mono font-semibold">
+                                  {alt.postalCode}
+                                </span>
+                                <span className="text-muted-foreground">
+                                  · {alt.areaName}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    ) : null}
+                  </div>
+                )}
 
                 {/* Row 4: Street / Delivery Address Line (Full width) */}
                 <form.Field

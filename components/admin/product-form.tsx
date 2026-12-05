@@ -51,6 +51,12 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useSiteSettings } from "@/hooks/use-site-settings";
+import { GeminiProductAssistantDialog } from "@/components/admin/gemini-product-assistant-dialog";
+import {
+  mergeGeneratedProductCopy,
+  type GeminiProductCopyMode,
+  type GeneratedProductCopy,
+} from "@/lib/gemini/product-copy";
 
 interface ProductFormProps {
   initialData?: DbProduct | null;
@@ -129,6 +135,14 @@ export function ProductForm({ initialData, mode }: ProductFormProps) {
   const queryClient = useQueryClient();
 
   const [activeTab, setActiveTab] = React.useState("general");
+  const [isAiDialogOpen, setIsAiDialogOpen] = React.useState(false);
+  const [aiDialogMode, setAiDialogMode] = React.useState<GeminiProductCopyMode>("full");
+  const [aiSessionKey, setAiSessionKey] = React.useState(0);
+  const openAiDialog = (modeToOpen: GeminiProductCopyMode) => {
+    setAiDialogMode(modeToOpen);
+    setAiSessionKey((k) => k + 1);
+    setIsAiDialogOpen(true);
+  };
   const { storeName, currency, currencySymbol } = useSiteSettings();
   const siteOrigin = typeof window !== "undefined" ? window.location.origin : getSiteUrl();
 
@@ -605,7 +619,18 @@ export function ProductForm({ initialData, mode }: ProductFormProps) {
         </div>
 
         {/* Action Buttons */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => openAiDialog("full")}
+            className="h-9 border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 cursor-pointer"
+          >
+            <Sparkles className="h-3.5 w-3.5 mr-1.5" />
+            Gemini AI Studio
+          </Button>
+
           <Button variant="outline" size="sm" asChild className="h-9">
             <Link href="/products">Cancel</Link>
           </Button>
@@ -742,11 +767,23 @@ export function ProductForm({ initialData, mode }: ProductFormProps) {
 
               {/* Descriptions */}
               <Card className="border shadow-xs">
-                <CardHeader>
-                  <CardTitle className="text-base font-semibold">Summary & Description</CardTitle>
-                  <CardDescription className="text-xs">
-                    Engaging copy displayed in storefront listings and customer details.
-                  </CardDescription>
+                <CardHeader className="flex flex-row items-start justify-between gap-3">
+                  <div>
+                    <CardTitle className="text-base font-semibold">Summary & Description</CardTitle>
+                    <CardDescription className="text-xs">
+                      Engaging copy displayed in storefront listings and customer details.
+                    </CardDescription>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => openAiDialog("full")}
+                    className="h-8 text-xs text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 shrink-0 cursor-pointer"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 mr-1" />
+                    Generate EN & বাংলা
+                  </Button>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div>
@@ -1639,11 +1676,23 @@ export function ProductForm({ initialData, mode }: ProductFormProps) {
 
             {/* SEO & Search Preview */}
             <Card className="border shadow-xs">
-              <CardHeader>
-                <CardTitle className="text-base font-semibold">SEO & Search Engine Preview</CardTitle>
-                <CardDescription className="text-xs">
-                  Customize meta title and description for search engines and social sharing.
-                </CardDescription>
+              <CardHeader className="flex flex-row items-start justify-between gap-3">
+                <div>
+                  <CardTitle className="text-base font-semibold">SEO & Search Engine Preview</CardTitle>
+                  <CardDescription className="text-xs">
+                    Customize meta title and description for search engines and social sharing.
+                  </CardDescription>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => openAiDialog("seo")}
+                  className="h-8 text-xs text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 shrink-0 cursor-pointer"
+                >
+                  <Sparkles className="h-3.5 w-3.5 mr-1" />
+                  Optimize SEO
+                </Button>
               </CardHeader>
               <CardContent className="space-y-4">
                 <div>
@@ -1859,6 +1908,148 @@ export function ProductForm({ initialData, mode }: ProductFormProps) {
           </div>
         </TabsContent>
       </Tabs>
+
+      <GeminiProductAssistantDialog
+        open={isAiDialogOpen}
+        onOpenChange={setIsAiDialogOpen}
+        sessionKey={aiSessionKey}
+        initialMode={aiDialogMode}
+        isEditMode={mode === "edit"}
+        currentContext={{
+          name,
+          nameBn,
+          categoryName:
+            categories.find((c) => c.id === categoryId)?.name || "",
+          summary,
+          summaryBn,
+          description,
+          descriptionBn,
+          grade,
+          origin,
+          ingredients,
+          storageInstructions,
+          shelfLifeDays,
+          storeName,
+          imageUrl:
+            images.find((img) => img.is_primary)?.public_url ||
+            images[0]?.public_url ||
+            "",
+        }}
+        onApply={(generated: GeneratedProductCopy, options) => {
+          const primaryIdx = Math.max(
+            0,
+            uploadedImages.findIndex((img) => img.isPrimary)
+          );
+          const prevPrimaryImg = uploadedImages[primaryIdx];
+          const snapshot = {
+            name,
+            nameBn,
+            slug,
+            isSlugManual,
+            summary,
+            summaryBn,
+            description,
+            descriptionBn,
+            grade,
+            origin,
+            ingredients,
+            storageInstructions,
+            shelfLifeDays,
+            seoTitle,
+            seoDescription,
+            primaryAlt: prevPrimaryImg?.altText || "",
+            primaryAltBn: prevPrimaryImg?.altTextBn || "",
+          };
+
+          const merged = mergeGeneratedProductCopy(
+            {
+              name,
+              nameBn,
+              slug,
+              summary,
+              summaryBn,
+              description,
+              descriptionBn,
+              grade,
+              origin,
+              ingredients,
+              storageInstructions,
+              shelfLifeDays,
+              seoTitle,
+              seoDescription,
+              primaryImageAltText: prevPrimaryImg?.altText || "",
+              primaryImageAltTextBn: prevPrimaryImg?.altTextBn || "",
+            },
+            generated,
+            { onlyFillEmpty: options.onlyFillEmpty, isSlugManual }
+          );
+
+          setName(merged.name);
+          setNameBn(merged.nameBn);
+          setSlug(merged.slug);
+          setSummary(merged.summary);
+          setSummaryBn(merged.summaryBn);
+          setDescription(merged.description);
+          setDescriptionBn(merged.descriptionBn);
+          setGrade(merged.grade);
+          setOrigin(merged.origin);
+          setIngredients(merged.ingredients);
+          setStorageInstructions(merged.storageInstructions);
+          setShelfLifeDays(merged.shelfLifeDays);
+          setSeoTitle(merged.seoTitle);
+          setSeoDescription(merged.seoDescription);
+
+          if (uploadedImages.length > 0) {
+            setUploadedImages((prev) =>
+              prev.map((img, idx) =>
+                idx === primaryIdx
+                  ? {
+                      ...img,
+                      altText: merged.primaryImageAltText,
+                      altTextBn: merged.primaryImageAltTextBn,
+                    }
+                  : img
+              )
+            );
+          }
+
+          toast.success("Gemini copy applied to product form.", {
+            action: {
+              label: "Undo",
+              onClick: () => {
+                setName(snapshot.name);
+                setNameBn(snapshot.nameBn);
+                setSlug(snapshot.slug);
+                setIsSlugManual(snapshot.isSlugManual);
+                setSummary(snapshot.summary);
+                setSummaryBn(snapshot.summaryBn);
+                setDescription(snapshot.description);
+                setDescriptionBn(snapshot.descriptionBn);
+                setGrade(snapshot.grade);
+                setOrigin(snapshot.origin);
+                setIngredients(snapshot.ingredients);
+                setStorageInstructions(snapshot.storageInstructions);
+                setShelfLifeDays(snapshot.shelfLifeDays);
+                setSeoTitle(snapshot.seoTitle);
+                setSeoDescription(snapshot.seoDescription);
+                if (uploadedImages.length > 0) {
+                  setUploadedImages((prev) =>
+                    prev.map((img, idx) =>
+                      idx === primaryIdx
+                        ? {
+                            ...img,
+                            altText: snapshot.primaryAlt,
+                            altTextBn: snapshot.primaryAltBn,
+                          }
+                        : img
+                    )
+                  );
+                }
+              },
+            },
+          });
+        }}
+      />
     </div>
   );
 }
