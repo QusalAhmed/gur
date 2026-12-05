@@ -389,7 +389,6 @@
 
   #orders-print-root .thermal-tear-line {
     display: flex !important;
-    border-bottom: 1.5px dotted #000000 !important;
     margin: 1.5mm 0 1mm 0 !important;
     padding-bottom: 0.8mm !important;
     text-align: center !important;

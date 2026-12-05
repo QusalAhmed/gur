@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import { useSearchParams, useRouter } from "next/navigation";
-import QRCode from "qrcode";
 import {
   Printer,
   ArrowLeft,
@@ -299,12 +298,9 @@ function PrintContent() {
   // Print controls & preferences
   const [paperFormat, setPaperFormat] = React.useState<PaperFormat>(initialFormat);
   const [zoomLevel, setZoomLevel] = React.useState<number>(100);
-  const [showQrCode, setShowQrCode] = React.useState<boolean>(true);
   const [copiedId, setCopiedId] = React.useState<string | null>(null);
   const [sessionPrintedCount, setSessionPrintedCount] = React.useState<number | null>(null);
 
-  // QR Code Data URL Cache: map of url -> PNG data URL
-  const [qrDataUrls, setQrDataUrls] = React.useState<Record<string, string>>({});
   const requestedInvoiceIdsRef = React.useRef<Set<string>>(new Set());
 
   // 1. Fetch Orders (Selected ?ids= mode OR full active Print Queue mode)
@@ -452,31 +448,6 @@ function PrintContent() {
     };
   }, [printableOrders]);
 
-  // 2. Pre-generate Data URL QR Code for fixed store website (avoids HTML/SVG injection)
-  React.useEffect(() => {
-    async function generateQrs() {
-      const cache: Record<string, string> = {};
-
-      try {
-        const generalDataUrl = await QRCode.toDataURL(storeConfig.website, {
-          margin: 1,
-          width: 144,
-          color: {
-            dark: "#000000",
-            light: "#ffffff",
-          },
-        });
-        cache[storeConfig.website] = generalDataUrl;
-      } catch (e) {
-        console.error("Failed to generate store QR code:", e);
-      }
-
-      setQrDataUrls(cache);
-    }
-
-    generateQrs();
-  }, [storeConfig.website]);
-
   // Record printed snapshot ONLY when actually printing visible filtered orders
   const handlePrint = React.useCallback(() => {
     if (printableOrders.length === 0) return;
@@ -547,7 +518,7 @@ function PrintContent() {
           {isQueueMode ? "Loading print queue..." : "Preparing invoice..."}
         </h2>
         <p className="text-xs text-slate-500 mt-1">
-          Sorting urgent parcels first, oldest first, and generating QR codes...
+          Sorting urgent parcels first, oldest first...
         </p>
       </div>
     );
@@ -725,17 +696,6 @@ function PrintContent() {
                   <RotateCcw className="h-3 w-3" />
                 </button>
               </div>
-
-              {/* Toggles */}
-              <label className="hidden lg:flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={showQrCode}
-                  onChange={(e) => setShowQrCode(e.target.checked)}
-                  className="rounded border-slate-300 text-amber-600 focus:ring-amber-500"
-                />
-                <span>Web QR</span>
-              </label>
 
               <Button
                 type="button"
@@ -1028,7 +988,6 @@ function PrintContent() {
                   ?.join(" ") || String(courierConsignmentId).replace(/^#+/, "")
               : null;
             const totalWeightKg = resolveOrderTotalWeightKg(order);
-            const qrDataUrl = qrDataUrls[storeConfig.website] || "";
 
             return (
               <div key={order.id} className="relative print-sticker-item">
@@ -1044,7 +1003,7 @@ function PrintContent() {
                 >
                   {/* URGENT PARCEL BANNER (High-contrast outline monochrome, thermal printer safe) */}
                   {order.is_urgent && (
-                    <div className="w-full bg-white text-black text-center py-1 px-1.5 mb-1.5 border-y-2 border-black font-mono uppercase tracking-widest leading-none">
+                    <div className="w-full bg-white text-black text-center py-1 px-1.5 mb-1.5 font-mono uppercase tracking-widest leading-none">
                       <span className="font-black text-[11px] sm:text-[11.5px]">★ URGENT PARCEL ★</span>
                     </div>
                   )}
@@ -1085,7 +1044,7 @@ function PrintContent() {
                     const helplineCqw = (95 / (charCount * 0.6)).toFixed(2);
                     return (
                       <section
-                        className="w-full bg-white text-black text-center py-1 px-1 my-1.5 border-y-[1.5px] border-black select-all"
+                        className="w-full bg-white text-black text-center py-1 px-1 my-1.5 select-all"
                         style={{ containerType: "inline-size" }}
                         title="Store Support Helpline"
                       >
@@ -1118,7 +1077,7 @@ function PrintContent() {
 
                     {formattedConsignmentId && (
                       <div
-                        className="text-center font-black text-[16px] sm:text-[17px] tracking-wider select-all py-0.5 border-t border-black/40 leading-none my-0.5"
+                        className="text-center font-black text-[16px] sm:text-[17px] tracking-wider select-all py-0.5 leading-none my-0.5"
                         title="Courier Consignment ID"
                       >
                         #{formattedConsignmentId}
@@ -1135,7 +1094,7 @@ function PrintContent() {
                     )}
 
                     {(order as any).invoice_number && (
-                      <div className="flex items-center justify-between gap-1 pt-0.5 border-t border-black/40 leading-tight">
+                      <div className="flex items-center justify-between gap-1 pt-0.5 leading-tight">
                         <span className="text-[8.5px] font-bold uppercase tracking-wider">
                           INVOICE NO:
                         </span>
@@ -1146,7 +1105,7 @@ function PrintContent() {
                     )}
 
                     {order.sending_date && (
-                      <div className="flex items-center justify-between gap-1 text-[8.5px] font-bold px-1.5 py-0.5 bg-white text-black border border-black my-0.5">
+                      <div className="flex items-center justify-between gap-1 text-[8.5px] font-bold py-0.5 bg-white text-black my-0.5 leading-tight">
                         <span className="uppercase tracking-wider">SEND ON:</span>
                         <span className="font-black">{formatSendingDateDisplay(order.sending_date)}</span>
                       </div>
@@ -1163,7 +1122,7 @@ function PrintContent() {
                   {/* Delivery Note for delivery man */}
                   {order.notes && order.notes.filter((n) => n.type === "delivery").length > 0 && (
                     <div className="p-1.5 my-1.5 bg-white text-black border border-black border-l-[2.5px] text-[8.5px]">
-                      <span className="font-black uppercase text-[8px] flex items-center gap-1 font-mono tracking-wider pb-0.5 border-b border-dashed border-black/50">
+                      <span className="font-black uppercase text-[8px] flex items-center gap-1 font-mono tracking-wider pb-0.5">
                         <Truck className="h-2.5 w-2.5 shrink-0 inline text-black" />
                         <span>DELIVERY INSTRUCTIONS:</span>
                       </span>
@@ -1181,12 +1140,12 @@ function PrintContent() {
                   {/* 3. ORDER ITEM NAME AND QUANTITY                                */}
                   {/* ============================================================= */}
                   <section className="mt-0.5 mb-0 pb-0 pt-0.5">
-                    <div className="flex items-center justify-between text-[8.5px] font-black uppercase tracking-wider pb-0.5 border-b border-black">
+                    <div className="flex items-center justify-between text-[8.5px] font-black uppercase tracking-wider pb-0.5">
                       <span>ORDER ITEMS</span>
                       <span className="text-right">QTY</span>
                     </div>
 
-                    <div className="divide-y divide-dashed divide-black/40">
+                    <div>
                       {order.items && order.items.length > 0 ? (
                         order.items.map((it, idx) => {
                           const banglaName = resolveItemBanglaName(it);
@@ -1196,7 +1155,7 @@ function PrintContent() {
                             <div key={it.id || idx} className="py-0.5 space-y-0">
                               {/* Product Name & Quantity Box (White background + crisp black outline) */}
                               <div className="flex items-start justify-between gap-1.5">
-                                <span className="font-bold text-[10px] sm:text-[10.5px] leading-tight text-black break-words flex-1">
+                                <span className="font-normal text-[10px] sm:text-[10.5px] leading-tight text-black break-words flex-1">
                                   {idx + 1}. {banglaName}
                                 </span>
                                 <span className="font-mono font-black bg-white text-black border-[1.5px] border-black px-1.5 py-0.5 text-[13px] sm:text-[14px] shrink-0 leading-none min-w-[26px] text-center tabular-nums">
@@ -1222,32 +1181,17 @@ function PrintContent() {
                   </section>
 
                   {/* ============================================================= */}
-                  {/* 4. CONTACT INFORMATION (WEB ADDRESS, QR CODE OF WEB ADDRESS)   */}
+                  {/* 4. CONTACT INFORMATION (WEB ADDRESS)                          */}
                   {/* ============================================================= */}
-                  <footer className="text-center space-y-0.5 mt-0.5">
-                    {/* QR Code */}
-                    {showQrCode && qrDataUrl && (
-                      <div className="flex flex-col items-center justify-center pt-0">
-                        {/* eslint-disable-next-line @next/next/no-img-element -- synchronous data URL required for window.print() invoice rendering */}
-                        <img
-                          src={qrDataUrl}
-                          alt="Store QR Code"
-                          className="w-[72px] h-[72px] border border-black p-0.5 bg-white inline-block object-contain"
-                          title={`Scan to visit ${storeConfig.website}`}
-                        />
-                        <p className="text-[7.5px] font-bold uppercase tracking-wider text-black pt-0.5 leading-tight flex items-center justify-center gap-1">
-                          <Globe className="h-2 w-2 inline" />
-                          <span>SCAN TO VISIT OUR STORE</span>
-                        </p>
-                        <p className="font-mono text-[8px] font-bold text-black tracking-tight leading-tight select-all">
-                          {storeConfig.website.replace(/^https?:\/\//, "").replace(/\/+$/, "")}
-                        </p>
-                      </div>
-                    )}
+                  <footer className="text-center mt-0.5">
+                    <p className="font-mono text-[8px] font-bold text-black tracking-tight leading-tight flex items-center justify-center gap-1 select-all">
+                      <Globe className="h-2 w-2 inline" />
+                      <span>{storeConfig.website.replace(/^https?:\/\//, "").replace(/\/+$/, "")}</span>
+                    </p>
                   </footer>
 
                   {/* Perforation / Tear Marker for Roll Printers */}
-                  <div className="thermal-tear-line text-[8px] font-mono tracking-widest text-center py-0.5 border-b border-dotted border-black select-none flex items-center justify-center gap-1 text-black my-1">
+                  <div className="thermal-tear-line text-[8px] font-mono tracking-widest text-center py-0.5 select-none flex items-center justify-center gap-1 text-black my-1">
                     <span className="tracking-widest">• • •</span>
                     <Scissors className="h-2 w-2 inline rotate-90" />
                     <span className="font-bold">TEAR HERE</span>
@@ -1266,7 +1210,7 @@ function PrintContent() {
 
                     return (
                       <div className="pt-0.5 pb-0.5 text-[8.5px] text-black">
-                        <div className="flex items-center justify-between font-black uppercase text-[8px] font-mono border-b border-black pb-0.5 mb-0.5">
+                        <div className="flex items-center justify-between font-black uppercase text-[8px] font-mono pb-0.5 mb-0.5">
                           <span className="flex items-center gap-1">
                             <Package className="h-2 w-2 shrink-0 inline text-black" />
                             <span>PACKAGING NOTE</span>
