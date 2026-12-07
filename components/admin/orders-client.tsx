@@ -112,6 +112,7 @@ import {
 } from "@/lib/steadfast";
 import {
   isOrderReprintRequired,
+  hasOrderPendingReprint,
   getOrderReprintDiff,
   formatOrderReprintDiffSummary,
 } from "@/lib/order-reprint";
@@ -2830,7 +2831,7 @@ export function OrdersClient() {
         header: ({ column }) => <DataTableColumnHeader column={column} title="Status & Courier" />,
         cell: ({ row }) => {
           const order = row.original;
-          const needsReprint = !!(order.reprint_required || isOrderReprintRequired(order));
+          const needsReprint = hasOrderPendingReprint(order);
           const reprintDiffs = needsReprint ? getOrderReprintDiff(order) : [];
           const dispatchHold = getOrderDispatchHoldState(order);
           const isFinalized = ["cancelled", "returned", "delivered", "partially_delivered"].includes(
@@ -3133,7 +3134,7 @@ export function OrdersClient() {
                     )}
                     <DropdownMenuItem onClick={() => handleBulkPrintInvoices([order])} className="text-xs">
                       <Printer className="h-4 w-4 mr-2 text-amber-600" />
-                      {order.reprint_required || isOrderReprintRequired(order)
+                      {hasOrderPendingReprint(order)
                         ? "Reprint Label (Changes Detected)"
                         : order.printed_at
                         ? "Reprint Label"

@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { formatBDT, formatDhakaDateTime, formatPhoneDisplay } from "@/lib/admin-format";
+import { hasOrderPendingReprint } from "@/lib/order-reprint";
 import { cn } from "@/lib/utils";
 
 interface RecentOrdersCardProps {
@@ -22,6 +23,7 @@ interface RecentOrdersCardProps {
     fulfillment_status: string;
     channel: string;
     printed_at?: string | null;
+    delivered_at?: string | null;
     reprint_required?: boolean;
     order_items: Array<{
       id: string;
@@ -155,6 +157,7 @@ export function RecentOrdersCard({ orders }: RecentOrdersCardProps) {
 
                   const itemsCount = o.order_items?.length || 0;
                   const firstItem = o.order_items?.[0]?.product_name || "Order Item";
+                  const needsReprint = hasOrderPendingReprint(o);
 
                   return (
                     <tr key={o.id} className="hover:bg-muted/30 transition-colors">
@@ -193,7 +196,7 @@ export function RecentOrdersCard({ orders }: RecentOrdersCardProps) {
                           </Badge>
 
                           {/* Print tag rendered in a new line below status */}
-                          {o.reprint_required ? (
+                          {needsReprint ? (
                             <Badge
                               variant="outline"
                               className="text-[10px] font-semibold px-2 py-0.5 rounded-full border border-amber-400 bg-amber-500/15 text-amber-800 dark:text-amber-300 dark:border-amber-700 inline-flex items-center gap-1 cursor-pointer hover:bg-amber-500/25"
@@ -235,7 +238,7 @@ export function RecentOrdersCard({ orders }: RecentOrdersCardProps) {
                             variant="ghost"
                             className="h-7 w-7 text-muted-foreground hover:text-amber-600 cursor-pointer"
                             title={
-                              o.reprint_required
+                              needsReprint
                                 ? "Reprint 58mm Label"
                                 : o.printed_at
                                 ? "Reprint Thermal Label"
@@ -251,7 +254,7 @@ export function RecentOrdersCard({ orders }: RecentOrdersCardProps) {
                             <Printer
                               className={cn(
                                 "h-3.5 w-3.5",
-                                o.reprint_required && "text-amber-600 animate-pulse"
+                                needsReprint && "text-amber-600 animate-pulse"
                               )}
                             />
                           </Button>

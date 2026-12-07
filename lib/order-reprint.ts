@@ -1,5 +1,5 @@
 import { Order } from "@/types/order";
-import { getOrderEffectivePaid } from "@/lib/order-payment-utils";
+import { getOrderEffectivePaid, isOrderDeliveredStatus } from "@/lib/order-payment-utils";
 
 export interface OrderCourierSnapshot {
   recipient_name: string;
@@ -51,12 +51,27 @@ export function buildOrderCourierSnapshot(order: Order): OrderCourierSnapshot {
 }
 
 /**
+ * Returns true if the order has reached a finalized/post-delivery state where
+ * shipping label reprinting is no longer applicable.
+ */
+export function isOrderReprintExempt(
+  order: Pick<Order, "status" | "delivered_at"> | { status?: string | null; delivered_at?: string | null }
+): boolean {
+  const status = (order.status || "").toLowerCase().trim();
+  return (
+    status === "cancelled" ||
+    status === "returned" ||
+    isOrderDeliveredStatus(order.status, order.delivered_at)
+  );
+}
+
+/**
  * Calculates field-by-field differences between the current order courier state
  * and the snapshot recorded when the order was last printed.
- * Returns an empty array if the order was never printed.
+ * Returns an empty array if the order was never printed or is finalized/delivered.
  */
 export function getOrderReprintDiff(order: Order): OrderReprintDiffItem[] {
-  if (!order.printed_at || !order.printed_courier_snapshot) {
+  if (!order.printed_at || !order.printed_courier_snapshot || isOrderReprintExempt(order)) {
     return [];
   }
 
@@ -123,11 +138,37 @@ export function getOrderReprintDiff(order: Order): OrderReprintDiffItem[] {
 }
 
 /**
- * Returns true strictly if the order was previously printed AND has courier-related
- * field modifications that have not been reprinted.
+ * Returns true strictly if the order was previously printed, is not finalized/delivered,
+ * and has courier-related field modifications that have not been reprinted.
  */
 export function isOrderReprintRequired(order: Order): boolean {
   return getOrderReprintDiff(order).length > 0;
+}
+
+/**
+ * Returns true if an active (non-finalized, non-delivered) order requires
+ * label reprint based on either the persisted `reprint_required` flag or
+ * a live courier snapshot diff.
+ */
+export function hasOrderPendingReprint(
+  order: {
+    status?: string | null;
+    delivered_at?: string | null;
+    reprint_required?: boolean | null;
+    printed_at?: string | null;
+    printed_courier_snapshot?: Order["printed_courier_snapshot"];
+  }
+): boolean {
+  if (isOrderReprintExempt(order)) {
+    return false;
+  }
+  if (order.reprint_required) {
+    return true;
+  }
+  if (order.printed_at && order.printed_courier_snapshot) {
+    return isOrderReprintRequired(order as Order);
+  }
+  return false;
 }
 
 /**

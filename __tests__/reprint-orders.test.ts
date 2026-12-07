@@ -3,6 +3,8 @@ import {
   buildOrderCourierSnapshot,
   getOrderReprintDiff,
   isOrderReprintRequired,
+  isOrderReprintExempt,
+  hasOrderPendingReprint,
   formatOrderReprintDiffSummary,
 } from "@/lib/order-reprint";
 import type { Order } from "@/types/order";
@@ -151,5 +153,60 @@ describe("Order Reprint Tracking & Courier Diff Detection", () => {
     expect(diffs[0].field).toBe("COD Amount");
     expect(diffs[0].old).toBe("৳1,100");
     expect(diffs[0].new).toBe("৳800");
+  });
+
+  it("does not flag reprint when a printed order is marked delivered and COD settles to 0", () => {
+    const snapshot = buildOrderCourierSnapshot(baseOrder);
+    const deliveredOrder: Order = {
+      ...baseOrder,
+      status: "delivered",
+      payment: "paid",
+      amount_paid: 1100,
+      delivered_at: new Date().toISOString(),
+      printed_at: new Date().toISOString(),
+      printed_courier_snapshot: snapshot,
+      reprint_required: true, // even if stale flag was present
+    };
+
+    expect(isOrderReprintExempt(deliveredOrder)).toBe(true);
+    expect(getOrderReprintDiff(deliveredOrder)).toEqual([]);
+    expect(isOrderReprintRequired(deliveredOrder)).toBe(false);
+    expect(hasOrderPendingReprint(deliveredOrder)).toBe(false);
+  });
+
+  it("exempts partially_delivered, cancelled, and returned orders from reprint flags", () => {
+    const snapshot = buildOrderCourierSnapshot(baseOrder);
+
+    for (const status of ["partially_delivered", "cancelled", "returned"] as const) {
+      const finalizedOrder: Order = {
+        ...baseOrder,
+        status,
+        payment: status === "partially_delivered" ? "partially_paid" : "unpaid",
+        amount_paid: status === "partially_delivered" ? 600 : 0,
+        printed_at: new Date().toISOString(),
+        printed_courier_snapshot: snapshot,
+        reprint_required: true,
+      };
+
+      expect(isOrderReprintExempt(finalizedOrder)).toBe(true);
+      expect(isOrderReprintRequired(finalizedOrder)).toBe(false);
+      expect(getOrderReprintDiff(finalizedOrder)).toEqual([]);
+      expect(hasOrderPendingReprint(finalizedOrder)).toBe(false);
+    }
+  });
+
+  it("still flags active pre-delivery and shipped orders when courier details change", () => {
+    const snapshot = buildOrderCourierSnapshot(baseOrder);
+    const shippedModifiedOrder: Order = {
+      ...baseOrder,
+      status: "shipped",
+      grand_total: 1300,
+      printed_at: new Date().toISOString(),
+      printed_courier_snapshot: snapshot,
+    };
+
+    expect(isOrderReprintExempt(shippedModifiedOrder)).toBe(false);
+    expect(isOrderReprintRequired(shippedModifiedOrder)).toBe(true);
+    expect(hasOrderPendingReprint(shippedModifiedOrder)).toBe(true);
   });
 });

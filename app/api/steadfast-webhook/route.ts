@@ -16,6 +16,33 @@ interface WebhookResult {
   reason?: string;
 }
 
+interface MatchedWebhookOrder {
+  id: string;
+  order_number: string;
+  status: string;
+  payment_status: string;
+  fulfillment_status: string;
+  grand_total: number;
+  advance_paid: number;
+  amount_paid: number;
+  delivered_at?: string | null;
+  courier_consignment_id?: string;
+  courier_invoice?: string;
+  courier_tracking_code?: string;
+  courier_tracking_url?: string;
+  shipping_address?: any;
+  customer_name?: string;
+  customer_phone?: string;
+  customer_alternative_phone?: string;
+  shipping_phone?: string;
+}
+
+const PRE_SHIPPED_ORDER_STATUSES = new Set([
+  "pending",
+  "confirmed",
+  "processing",
+]);
+
 export async function POST(req: NextRequest): Promise<NextResponse> {
   const idempotencyKey =
     req.headers.get("idempotency-key") ||
@@ -99,26 +126,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   }
 
   // 4. Resolve Order from Database
-  let matchedOrder: {
-    id: string;
-    order_number: string;
-    status: string;
-    payment_status: string;
-    fulfillment_status: string;
-    grand_total: number;
-    advance_paid: number;
-    amount_paid: number;
-    delivered_at?: string | null;
-    courier_consignment_id?: string;
-    courier_invoice?: string;
-    courier_tracking_code?: string;
-    courier_tracking_url?: string;
-    shipping_address?: any;
-    customer_name?: string;
-    customer_phone?: string;
-    customer_alternative_phone?: string;
-    shipping_phone?: string;
-  } | null = null;
+  let matchedOrder: MatchedWebhookOrder | null = null;
 
   if (safeConsignmentId || safeInvoice) {
     try {
@@ -194,9 +202,13 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         const codAmount = payload.cod_amount != null ? Number(payload.cod_amount) : null;
         const deliveryCharge = payload.delivery_charge != null ? Number(payload.delivery_charge) : null;
         const trackingMessage = payload.tracking_message || "";
-        const eventTimestamp = payload.updated_at
-          ? new Date(payload.updated_at).toISOString()
-          : nowIso;
+        let eventTimestamp = nowIso;
+        if (payload.updated_at) {
+          const parsedUpdatedAt = new Date(payload.updated_at);
+          if (!Number.isNaN(parsedUpdatedAt.getTime())) {
+            eventTimestamp = parsedUpdatedAt.toISOString();
+          }
+        }
 
         if (sfStatus === "delivered") {
           const advancePaid = getOrderAdvancePaid(matchedOrder);
@@ -261,32 +273,13 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
           result.message = "Order marked as delivered with COD collection synced.";
 
           // Trigger automated customer SMS notification and Meta CAPI via Outbox
-          const customerPhone =
-            matchedOrder.customer_phone ||
-            matchedOrder.shipping_phone ||
-            matchedOrder.shipping_address?.phone ||
-            matchedOrder.customer_alternative_phone ||
-            "";
-
-          enqueueAndDispatch({
-            eventName: "order.status_updated",
-            aggregateType: "order",
-            aggregateId: matchedOrder.id,
-            idempotencyKey: `order.status:${matchedOrder.id}:delivered:webhook`,
-            payload: {
-              orderId: matchedOrder.id,
-              orderNumber: matchedOrder.order_number,
-              newStatus: "delivered",
-              customerPhone,
-              customerName: matchedOrder.customer_name || matchedOrder.shipping_address?.recipient_name,
-              grandTotal: matchedOrder.grand_total,
-              courierName: "Steadfast Courier",
-              trackingCode: rawTrackingCode || matchedOrder.courier_tracking_code || rawConsignmentId || matchedOrder.courier_consignment_id,
-              trackingUrl: matchedOrder.courier_tracking_url || (rawTrackingCode ? `https://steadfast.com.bd/t/${rawTrackingCode}` : undefined),
-              triggerMetaCapi: true,
-            },
-          }).catch((outboxErr) => {
-            console.warn("[Steadfast Webhook] Background Outbox enqueue error (delivered):", outboxErr);
+          dispatchWebhookOrderStatusOutbox({
+            matchedOrder,
+            newStatus: "delivered",
+            idempotencySuffix: "delivered:webhook",
+            rawTrackingCode,
+            rawConsignmentId,
+            logLabel: "delivered",
           });
         } else if (sfStatus === "partial_delivered") {
           const advancePaid = getOrderAdvancePaid(matchedOrder);
@@ -366,32 +359,13 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
           result.message = "Order marked as delivered (partially paid).";
 
           // Trigger automated customer SMS notification and Meta CAPI via Outbox (partial delivery)
-          const customerPhone =
-            matchedOrder.customer_phone ||
-            matchedOrder.shipping_phone ||
-            matchedOrder.shipping_address?.phone ||
-            matchedOrder.customer_alternative_phone ||
-            "";
-
-          enqueueAndDispatch({
-            eventName: "order.status_updated",
-            aggregateType: "order",
-            aggregateId: matchedOrder.id,
-            idempotencyKey: `order.status:${matchedOrder.id}:partial_delivered:webhook`,
-            payload: {
-              orderId: matchedOrder.id,
-              orderNumber: matchedOrder.order_number,
-              newStatus: "delivered",
-              customerPhone,
-              customerName: matchedOrder.customer_name || matchedOrder.shipping_address?.recipient_name,
-              grandTotal: matchedOrder.grand_total,
-              courierName: "Steadfast Courier",
-              trackingCode: rawTrackingCode || matchedOrder.courier_tracking_code || rawConsignmentId || matchedOrder.courier_consignment_id,
-              trackingUrl: matchedOrder.courier_tracking_url || (rawTrackingCode ? `https://steadfast.com.bd/t/${rawTrackingCode}` : undefined),
-              triggerMetaCapi: true,
-            },
-          }).catch((outboxErr) => {
-            console.warn("[Steadfast Webhook] Background Outbox enqueue error (partial delivered):", outboxErr);
+          dispatchWebhookOrderStatusOutbox({
+            matchedOrder,
+            newStatus: "delivered",
+            idempotencySuffix: "partial_delivered:webhook",
+            rawTrackingCode,
+            rawConsignmentId,
+            logLabel: "partial delivered",
           });
         } else if (sfStatus === "cancelled") {
           // Database Trigger Rule:
@@ -445,9 +419,48 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
           });
 
           result.message = `Order status transitioned to '${newStatus}'.`;
+        } else if (sfStatus === "pending" && PRE_SHIPPED_ORDER_STATUSES.has(matchedOrder.status)) {
+          const updatePayload: Record<string, any> = {
+            status: "shipped",
+            shipped_at: eventTimestamp,
+            is_paused: false,
+            updated_at: nowIso,
+          };
+
+          if (deliveryCharge !== null && !isNaN(deliveryCharge) && deliveryCharge > 0) {
+            updatePayload.courier_delivery_charge = deliveryCharge;
+          }
+
+          const updateRes = await adminClient
+            .from("orders")
+            .update(updatePayload)
+            .eq("id", matchedOrder.id);
+
+          if (updateRes?.error) {
+            throw new Error(updateRes.error.message || "Failed to update order status to shipped.");
+          }
+
+          await adminClient.from("order_events").insert({
+            order_id: matchedOrder.id,
+            event_type: "courier_status_shipped",
+            from_value: matchedOrder.status,
+            to_value: "shipped",
+            message: trackingMessage || "Parcel marked as pending by Steadfast Courier",
+            actor_id: null,
+          });
+
+          dispatchWebhookOrderStatusOutbox({
+            matchedOrder,
+            newStatus: "shipped",
+            idempotencySuffix: "shipped:webhook",
+            rawTrackingCode,
+            rawConsignmentId,
+            logLabel: "shipped",
+          });
+
+          result.message = "Order marked as shipped.";
         } else {
-          // Status like 'pending', 'in_transit', etc.
-          // Add tracking update event without breaking existing state
+          // Status like 'in_transit', 'hold', or 'pending' on an already shipped/finalized order
           if (trackingMessage) {
             await adminClient.from("order_events").insert({
               order_id: matchedOrder.id,
@@ -458,7 +471,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
               actor_id: null,
             });
           }
-          result.message = `Order courier update acknowledged (status: ${sfStatus}).`;
+          result.message =
+            sfStatus === "pending"
+              ? `Order courier update acknowledged (status: pending; order remains ${matchedOrder.status}).`
+              : `Order courier update acknowledged (status: ${sfStatus}).`;
         }
         break;
       }
@@ -589,6 +605,62 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   });
 
   return NextResponse.json(result, { status: 200 });
+}
+
+/**
+ * Enqueues order status SMS / CAPI / Web Push side effects via Outbox.
+ */
+function dispatchWebhookOrderStatusOutbox(params: {
+  matchedOrder: MatchedWebhookOrder;
+  newStatus: "shipped" | "delivered";
+  idempotencySuffix: string;
+  rawTrackingCode: string | null;
+  rawConsignmentId: string | null;
+  logLabel: string;
+}) {
+  const {
+    matchedOrder,
+    newStatus,
+    idempotencySuffix,
+    rawTrackingCode,
+    rawConsignmentId,
+    logLabel,
+  } = params;
+
+  const customerPhone =
+    matchedOrder.customer_phone ||
+    matchedOrder.shipping_phone ||
+    matchedOrder.shipping_address?.phone ||
+    matchedOrder.customer_alternative_phone ||
+    "";
+
+  enqueueAndDispatch({
+    eventName: "order.status_updated",
+    aggregateType: "order",
+    aggregateId: matchedOrder.id,
+    idempotencyKey: `order.status:${matchedOrder.id}:${idempotencySuffix}`,
+    payload: {
+      orderId: matchedOrder.id,
+      orderNumber: matchedOrder.order_number,
+      newStatus,
+      previousStatus: matchedOrder.status,
+      customerPhone,
+      customerName: matchedOrder.customer_name || matchedOrder.shipping_address?.recipient_name,
+      grandTotal: matchedOrder.grand_total,
+      courierName: "Steadfast Courier",
+      trackingCode:
+        rawTrackingCode ||
+        matchedOrder.courier_tracking_code ||
+        rawConsignmentId ||
+        matchedOrder.courier_consignment_id,
+      trackingUrl:
+        matchedOrder.courier_tracking_url ||
+        (rawTrackingCode ? `https://steadfast.com.bd/t/${rawTrackingCode}` : undefined),
+      triggerMetaCapi: true,
+    },
+  }).catch((outboxErr) => {
+    console.warn(`[Steadfast Webhook] Background Outbox enqueue error (${logLabel}):`, outboxErr);
+  });
 }
 
 /**

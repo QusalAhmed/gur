@@ -704,7 +704,7 @@ export async function getOrdersAction(
     let q = client.from("orders").select(selectString, { count: "exact" });
 
     if (status === "reprint_required") {
-      q = q.eq("reprint_required", true).not("status", "in", '("cancelled","returned")');
+      q = q.eq("reprint_required", true).not("status", "in", '("cancelled","returned","delivered")');
     } else if (status === "paused") {
       q = q.eq("is_paused", true).not("status", "in", '("shipped","delivered","cancelled","returned")');
     } else if (status === "partially_delivered") {
@@ -719,6 +719,9 @@ export async function getOrdersAction(
 
     if (params.reprint_required !== undefined) {
       q = q.eq("reprint_required", params.reprint_required);
+      if (params.reprint_required) {
+        q = q.not("status", "in", '("cancelled","returned","delivered")');
+      }
     }
 
     if (channel && channel !== "all") {
@@ -873,7 +876,8 @@ export async function getOrdersAction(
       if (
         row.reprint_required &&
         row.status !== "cancelled" &&
-        row.status !== "returned"
+        row.status !== "returned" &&
+        row.status !== "delivered"
       ) {
         initialStatusCounts.reprint_required = (initialStatusCounts.reprint_required || 0) + 1;
       }

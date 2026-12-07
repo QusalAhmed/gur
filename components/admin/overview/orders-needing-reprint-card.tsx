@@ -7,7 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { formatBDT, formatDhakaDateTime, formatPhoneDisplay } from "@/lib/admin-format";
-import { getOrderReprintDiff } from "@/lib/order-reprint";
+import { getOrderReprintDiff, isOrderReprintExempt } from "@/lib/order-reprint";
 import type { Order } from "@/types/order";
 
 interface OrdersNeedingReprintCardProps {
@@ -15,7 +15,8 @@ interface OrdersNeedingReprintCardProps {
 }
 
 export function OrdersNeedingReprintCard({ orders }: OrdersNeedingReprintCardProps) {
-  if (!orders || orders.length === 0) {
+  const activeOrders = (orders || []).filter((o) => !isOrderReprintExempt(o));
+  if (activeOrders.length === 0) {
     return null;
   }
 
@@ -24,7 +25,7 @@ export function OrdersNeedingReprintCard({ orders }: OrdersNeedingReprintCardPro
   };
 
   const handleReprintAll = () => {
-    const ids = orders.map((o) => o.id).join(",");
+    const ids = activeOrders.map((o) => o.id).join(",");
     window.open(`/admin/orders/print?ids=${encodeURIComponent(ids)}&format=58mm`, "_blank");
   };
 
@@ -36,7 +37,7 @@ export function OrdersNeedingReprintCard({ orders }: OrdersNeedingReprintCardPro
             <span className="flex h-2.5 w-2.5 rounded-full bg-amber-500 animate-pulse" />
             <CardTitle className="text-base font-bold tracking-tight text-amber-950 dark:text-amber-200 flex items-center gap-2">
               <Printer className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-              Orders Requiring Reprint ({orders.length})
+              Orders Requiring Reprint ({activeOrders.length})
             </CardTitle>
             <Badge variant="outline" className="border-amber-400 text-amber-800 dark:text-amber-300 bg-amber-100/60 dark:bg-amber-950/40 text-[10px] font-semibold">
               Action Required
@@ -54,7 +55,7 @@ export function OrdersNeedingReprintCard({ orders }: OrdersNeedingReprintCardPro
             className="h-8 text-xs gap-1.5 bg-amber-600 hover:bg-amber-700 text-white font-semibold shadow-xs cursor-pointer"
           >
             <Printer className="h-3.5 w-3.5" />
-            Reprint All ({orders.length})
+            Reprint All ({activeOrders.length})
           </Button>
           <Button asChild size="sm" variant="outline" className="h-8 text-xs gap-1 border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300">
             <Link href="/orders?reprint_required=true">
@@ -79,7 +80,7 @@ export function OrdersNeedingReprintCard({ orders }: OrdersNeedingReprintCardPro
               </tr>
             </thead>
             <tbody className="divide-y divide-amber-200/40 dark:divide-amber-800/30">
-              {orders.map((o) => {
+              {activeOrders.map((o) => {
                 const diffs = getOrderReprintDiff(o);
 
                 return (
