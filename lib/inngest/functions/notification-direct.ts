@@ -1,11 +1,9 @@
 import { inngest } from "@/lib/inngest/client";
 import { sendBrevoEmail, getBrevoConfig } from "@/lib/brevo";
 import { sendSmsBangladesh } from "@/lib/sms/smsbangladesh";
-import { triggerCapiPurchaseInternal } from "@/lib/capi-service";
 import type {
   NotificationEmailSendEventData,
   NotificationSmsSendEventData,
-  MetaCapiPurchaseEventData,
 } from "@/lib/inngest/events";
 
 export const notificationEmailFunction = inngest.createFunction(
@@ -46,25 +44,6 @@ export const notificationSmsFunction = inngest.createFunction(
         to: data.recipientPhone,
         message: data.messageText,
       });
-    });
-  }
-);
-
-export const metaCapiPurchaseFunction = inngest.createFunction(
-  {
-    id: "meta-capi-purchase",
-    name: "Meta CAPI Purchase Event Trigger",
-    retries: 3,
-    triggers: [{ event: "meta.capi.purchase" }],
-    concurrency: {
-      limit: 20,
-    },
-  },
-  async ({ event, step }) => {
-    const data = event.data as MetaCapiPurchaseEventData;
-
-    return await step.run("send-capi-purchase", async () => {
-      return await triggerCapiPurchaseInternal(data.orderIdOrNumber);
     });
   }
 );

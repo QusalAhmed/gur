@@ -5,6 +5,11 @@ import { inngest } from "@/lib/inngest/client";
 import { isValidUuid } from "@/lib/security";
 import { timingSafeTokenEqual } from "@/lib/server-security";
 import {
+  mergeOrderAttribution,
+  recordOrderPurchaseCapiOutcome,
+  type MetaCapiOrderTracking,
+} from "@/lib/order-attribution";
+import {
   sendCapiEvents,
   formatPhoneForMeta,
   type CapiEventParams,
@@ -230,7 +235,11 @@ export async function resolveCatalogItemIdInternal(
 
 export async function dispatchCapiEventWithQueue(
   event: CapiEventParams,
-  options?: { testEventCode?: string }
+  options?: {
+    testEventCode?: string;
+    orderTracking?: MetaCapiOrderTracking;
+    idempotencyKey?: string;
+  }
 ): Promise<{ success: boolean; eventId?: string; queued?: boolean; error?: string }> {
   return withCapiDispatchSpan(event.eventName || "unknown", async () => {
     const resolvedEventId =
@@ -245,14 +254,29 @@ export async function dispatchCapiEventWithQueue(
       event.customData.event_id = resolvedEventId;
     }
 
+    const eventData: {
+      event: CapiEventParams;
+      testEventCode?: string;
+      orderTracking?: MetaCapiOrderTracking;
+    } = {
+      event,
+      testEventCode: options?.testEventCode,
+    };
+
+    if (options?.orderTracking?.orderId) {
+      eventData.orderTracking = {
+        ...options.orderTracking,
+        eventId: options.orderTracking.eventId || resolvedEventId,
+      };
+    }
+
     try {
       await inngest.send({
         name: "meta.capi.event",
-        data: {
-          event,
-          testEventCode: options?.testEventCode,
-        },
-        id: `capi-${event.eventName.toLowerCase()}-${resolvedEventId}`,
+        data: eventData,
+        id:
+          options?.idempotencyKey ||
+          `capi-${event.eventName.toLowerCase()}-${resolvedEventId}`,
       });
       return { success: true, eventId: resolvedEventId, queued: true };
     } catch (queueErr) {
@@ -260,7 +284,30 @@ export async function dispatchCapiEventWithQueue(
         "[Facebook CAPI] Inngest queue dispatch failed, falling back to direct send:",
         queueErr
       );
-      return await sendCapiEvents([event], options);
+      const sendOptions = options?.testEventCode
+        ? { testEventCode: options.testEventCode }
+        : undefined;
+      const directRes = await sendCapiEvents([event], sendOptions);
+      if (options?.orderTracking?.orderId) {
+        try {
+          await recordOrderPurchaseCapiOutcome({
+            orderId: options.orderTracking.orderId,
+            eventId: options.orderTracking.eventId || resolvedEventId,
+            success: directRes.success,
+            error: directRes.error,
+          });
+        } catch (saveErr) {
+          console.warn(
+            `[Facebook CAPI] Failed to record direct Purchase fallback outcome for order ${options.orderTracking.orderId}:`,
+            saveErr
+          );
+        }
+      }
+      return {
+        ...directRes,
+        eventId: resolvedEventId,
+        queued: false,
+      };
     }
   });
 }
@@ -645,22 +692,36 @@ export async function sendCapiPurchaseInternal(params: {
       (params.orderId ? String(params.orderId).trim() : undefined) ||
       "evt_" + Date.now() + "_" + Math.random().toString(36).substring(2, 11);
 
-    return await dispatchCapiEventWithQueue({
-      eventName: "Purchase",
-      eventId: effectiveEventId,
-      eventSourceUrl,
-      userData,
-      customData: {
-        content_ids: contentIds,
-        content_type: "product",
-        contents,
-        num_items: totalQuantity,
-        value: Number(params.value) || 0,
-        currency: String(params.currency || "BDT").trim().toUpperCase(),
-        order_id: params.orderNumber || params.orderId,
-        event_id: effectiveEventId,
+    const orderTrackingOption =
+      params.orderId && isValidUuid(params.orderId)
+        ? {
+            orderTracking: {
+              orderId: params.orderId,
+              orderNumber: params.orderNumber,
+              eventId: effectiveEventId,
+            },
+          }
+        : undefined;
+
+    return await dispatchCapiEventWithQueue(
+      {
+        eventName: "Purchase",
+        eventId: effectiveEventId,
+        eventSourceUrl,
+        userData,
+        customData: {
+          content_ids: contentIds,
+          content_type: "product",
+          contents,
+          num_items: totalQuantity,
+          value: Number(params.value) || 0,
+          currency: String(params.currency || "BDT").trim().toUpperCase(),
+          order_id: params.orderNumber || params.orderId,
+          event_id: effectiveEventId,
+        },
       },
-    });
+      orderTrackingOption
+    );
   } catch (err: any) {
     console.error("[CAPI Service] sendCapiPurchaseInternal error:", err);
     return { success: false, error: "CAPI dispatch failed" };
@@ -938,34 +999,39 @@ export async function enrichOrderMetaTrackingInternal(params: {
         : {};
 
     const hasSentPurchase = Boolean(existingMeta.purchase_event_sent_at);
-    const enrichedMeta = {
-      ...existingMeta,
-      purchase_event_id:
-        hasSentPurchase && existingMeta.purchase_event_id
-          ? existingMeta.purchase_event_id
-          : params.eventId || existingMeta.purchase_event_id || null,
+    const enrichedMetaPatch: Record<string, unknown> = {
       event_id:
         params.eventId ||
         existingMeta.event_id ||
         (orderRow.order_number ? String(orderRow.order_number).trim() : undefined) ||
         orderRow.id,
-      fbp: userData.fbp || existingMeta.fbp || null,
-      fbc: userData.fbc || existingMeta.fbc || null,
-      client_ip_address: userData.client_ip_address || existingMeta.client_ip_address || null,
-      client_user_agent: userData.client_user_agent || existingMeta.client_user_agent || null,
-      event_source_url: eventSourceUrl || existingMeta.event_source_url || null,
       last_link_opened_at: new Date().toISOString(),
     };
 
-    await client
-      .from("orders")
-      .update({
-        attribution: {
-          ...attr,
-          meta_tracking: enrichedMeta,
-        },
-      })
-      .eq("id", orderRow.id);
+    const resolvedPurchaseEventId =
+      hasSentPurchase && existingMeta.purchase_event_id
+        ? existingMeta.purchase_event_id
+        : params.eventId || existingMeta.purchase_event_id;
+    if (resolvedPurchaseEventId) {
+      enrichedMetaPatch.purchase_event_id = resolvedPurchaseEventId;
+    }
+    if (userData.fbp) enrichedMetaPatch.fbp = userData.fbp;
+    if (userData.fbc) enrichedMetaPatch.fbc = userData.fbc;
+    if (userData.client_ip_address) {
+      enrichedMetaPatch.client_ip_address = userData.client_ip_address;
+    }
+    if (userData.client_user_agent) {
+      enrichedMetaPatch.client_user_agent = userData.client_user_agent;
+    }
+    if (eventSourceUrl) {
+      enrichedMetaPatch.event_source_url = eventSourceUrl;
+    }
+
+    await mergeOrderAttribution({
+      orderId: orderRow.id,
+      metaTracking: enrichedMetaPatch,
+      client,
+    });
 
     return {
       success: true,
@@ -1038,6 +1104,7 @@ export async function triggerCapiPurchaseInternal(
 ): Promise<{
   success: boolean;
   skipped?: boolean;
+  queued?: boolean;
   reason?: string;
   eventId?: string;
   error?: string;
@@ -1211,60 +1278,62 @@ export async function triggerCapiPurchaseInternal(
       actionSource = "phone_call";
     }
 
-    const capiResult = await withCapiDispatchSpan("Purchase", () =>
-      sendCapiEvents([
-        {
-          eventName: "Purchase",
-          eventId,
-          eventSourceUrl: metaTracking.event_source_url || undefined,
-          actionSource,
-          userData,
-          customData: {
-            content_ids: contentIds,
-            content_type: "product",
-            contents,
-            num_items: totalQuantity,
-            value: safeValue,
-            currency,
-            order_id: orderRow.order_number || orderRow.id,
-          },
+    const idempotencyKey = metaTracking.purchase_event_error
+      ? `capi-purchase-${eventId}-retry-${Date.now()}`
+      : `capi-purchase-${eventId}`;
+
+    const dispatchRes = await dispatchCapiEventWithQueue(
+      {
+        eventName: "Purchase",
+        eventId,
+        eventSourceUrl: metaTracking.event_source_url || undefined,
+        actionSource,
+        userData,
+        customData: {
+          content_ids: contentIds,
+          content_type: "product",
+          contents,
+          num_items: totalQuantity,
+          value: safeValue,
+          currency,
+          order_id: orderRow.order_number || orderRow.id,
+          event_id: eventId,
         },
-      ])
+      },
+      {
+        orderTracking: {
+          orderId: orderRow.id,
+          orderNumber: orderRow.order_number || undefined,
+          eventId,
+        },
+        idempotencyKey,
+      }
     );
 
-    const nowIso = new Date().toISOString();
-    const updatedMetaTracking = {
-      ...metaTracking,
-      event_id: eventId,
-      purchase_event_sent_at: capiResult.success ? nowIso : null,
-      purchase_event_id: eventId,
-      purchase_event_error: capiResult.success
-        ? null
-        : capiResult.error || "CAPI dispatch failed",
-      purchase_dispatched_at: nowIso,
-    };
-
-    try {
-      await client
-        .from("orders")
-        .update({
-          attribution: {
-            ...attr,
-            meta_tracking: updatedMetaTracking,
+    if (dispatchRes.queued) {
+      try {
+        await mergeOrderAttribution({
+          orderId: orderRow.id,
+          metaTracking: {
+            event_id: eventId,
+            purchase_event_id: eventId,
+            purchase_queued_at: new Date().toISOString(),
           },
-        })
-        .eq("id", orderRow.id);
-    } catch (saveErr) {
-      console.warn(
-        `[Facebook CAPI] Failed to update purchase_event_sent_at for order ${orderRow.order_number}:`,
-        saveErr
-      );
+          client,
+        });
+      } catch (saveErr) {
+        console.warn(
+          `[Facebook CAPI] Failed to record purchase_queued_at for order ${orderRow.order_number}:`,
+          saveErr
+        );
+      }
     }
 
     return {
-      success: capiResult.success,
-      eventId,
-      error: capiResult.error,
+      success: dispatchRes.success,
+      queued: dispatchRes.queued,
+      eventId: dispatchRes.eventId || eventId,
+      error: dispatchRes.error,
     };
   } catch (err: any) {
     console.error(

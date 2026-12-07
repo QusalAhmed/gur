@@ -2,6 +2,7 @@ import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { isValidUuid, sanitizePostgrestFilterTerm } from "@/lib/security";
 import { normalizeSiteUrl } from "@/lib/site-url";
 import { shortenTrackingUrl } from "@/lib/url-shortener";
+import { mergeOrderAttribution } from "@/lib/order-attribution";
 
 export type OrderSmsStatus = "placed" | "confirmed" | "shipped" | "delivered" | "manual" | "test";
 
@@ -471,7 +472,7 @@ export async function dispatchOrderStatusSms(
     const cleanOrderNumber = sanitizePostgrestFilterTerm(orderNumber || orderId);
     let query = supabaseAdmin
       .from("orders")
-      .select("id, order_number, public_token, attribution, courier_tracking_code, courier_consignment_id, courier_name, customer_phone, grand_total");
+      .select("id, order_number, public_token, attribution, courier_tracking_code, courier_consignment_id, shipping_method_name, customer_phone, grand_total");
 
     if (isValidUuid(cleanOrderId) && cleanOrderNumber) {
       query = query.or(`id.eq.${cleanOrderId},order_number.eq.${cleanOrderNumber}`);
@@ -481,7 +482,10 @@ export async function dispatchOrderStatusSms(
       query = query.eq("order_number", orderNumber || orderId);
     }
 
-    const { data } = await query.maybeSingle();
+    const { data, error: fetchError } = await query.maybeSingle();
+    if (fetchError) {
+      console.warn("[dispatchOrderStatusSms] Failed to query order:", fetchError.message);
+    }
 
     orderRow = data;
     const sentAttr = orderRow?.attribution?.sms_sent || {};
@@ -587,7 +591,7 @@ export async function dispatchOrderStatusSms(
     amount: grandTotal != null ? Math.round(Number(grandTotal)) : (orderRow?.grand_total != null ? Math.round(Number(orderRow.grand_total)) : ""),
     order_link: confirmationUrl,
     confirmation_link: confirmationUrl,
-    courier_name: courierName || orderRow?.courier_name || "Steadfast Courier",
+    courier_name: courierName || orderRow?.shipping_method_name || "Steadfast Courier",
     tracking_code: orderNumber || orderRow?.order_number || "N/A", // Website tracking code
     tracking_url: finalTrackingUrl || "",
     support_phone: resolvedSupportPhone,
@@ -648,33 +652,23 @@ export async function dispatchOrderStatusSms(
           actor_id: null,
         });
 
-        const currentAttr = (orderRow?.attribution && typeof orderRow.attribution === "object")
-          ? orderRow.attribution
-          : {};
-        const currentSmsSent = currentAttr.sms_sent || {};
-
-        const updatedAttr: Record<string, any> = {
-          ...currentAttr,
-        };
-
+        const topLevelPatch: Record<string, unknown> = {};
         if (finalTrackingUrl) {
-          updatedAttr.short_tracking_url = finalTrackingUrl;
+          topLevelPatch.short_tracking_url = finalTrackingUrl;
         }
 
-        if (sendResult.success) {
-          updatedAttr.sms_sent = {
-            ...currentSmsSent,
-            [status]: nowIso,
-          };
-        }
+        const smsSentPatch = sendResult.success ? { [status]: nowIso } : undefined;
 
         if (sendResult.success || (finalTrackingUrl && !orderRow?.attribution?.short_tracking_url)) {
-          await supabaseAdmin
-            .from("orders")
-            .update({
-              attribution: updatedAttr,
-            })
-            .eq("id", finalOrderUuid);
+          const mergeRes = await mergeOrderAttribution({
+            orderId: finalOrderUuid,
+            topLevel: topLevelPatch,
+            smsSent: smsSentPatch,
+            client: supabaseAdmin,
+          });
+          if (!mergeRes.success) {
+            console.warn("[dispatchOrderStatusSms] Failed to merge order attribution:", mergeRes.error);
+          }
         }
       } catch (eventErr) {
         console.warn("[dispatchOrderStatusSms] Failed to update order timeline/attribution:", eventErr);

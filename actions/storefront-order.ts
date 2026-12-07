@@ -6,6 +6,7 @@ import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { normalizeBdPhone, toLocalBdPhone } from "@/lib/phone";
 import { getOtherOrderInsight } from "@/types/order";
 import { captureStorefrontMetaTrackingInternal } from "@/lib/capi-service";
+import { mergeOrderAttribution } from "@/lib/order-attribution";
 import { createNotificationInternal } from "@/lib/notifications-service";
 import { clampInt, isValidUuid, safePublicErrorMessage } from "@/lib/security";
 import { enqueueAndDispatch } from "@/lib/outbox";
@@ -537,37 +538,36 @@ export async function placeStorefrontOrderAction(
         const { data: rpcData, error: rpcErr } = await client.rpc("process_storefront_order", rpcPayload);
 
         if (!rpcErr && rpcData?.success) {
-          // Persist meta_tracking in order's attribution for delayed CAPI purchase upon admin confirmation
-          let currentAttr: Record<string, any> = {};
+          // Persist meta_tracking atomically in order's attribution without clobbering existing fields
           let resolvedPublicToken: string | undefined = rpcData.public_token || undefined;
           try {
-            const { data: currentOrderRow } = await client
-              .from("orders")
-              .select("attribution, public_token")
-              .eq("id", rpcData.order_id)
-              .maybeSingle();
+            if (!resolvedPublicToken) {
+              const { data: currentOrderRow } = await client
+                .from("orders")
+                .select("public_token")
+                .eq("id", rpcData.order_id)
+                .maybeSingle();
 
-            if (!resolvedPublicToken && currentOrderRow?.public_token) {
-              resolvedPublicToken = currentOrderRow.public_token;
+              if (currentOrderRow?.public_token) {
+                resolvedPublicToken = currentOrderRow.public_token;
+              }
             }
 
-            currentAttr =
-              currentOrderRow?.attribution && typeof currentOrderRow.attribution === "object"
-                ? currentOrderRow.attribution
-                : {};
+            const nonNullMetaPatch: Record<string, unknown> = {};
+            for (const [k, v] of Object.entries(metaTracking)) {
+              if (v !== null && v !== undefined) {
+                nonNullMetaPatch[k] = v;
+              }
+            }
 
-            await client
-              .from("orders")
-              .update({
-                attribution: {
-                  ...currentAttr,
-                  meta_tracking: {
-                    ...(currentAttr.meta_tracking || {}),
-                    ...metaTracking,
-                  },
-                },
-              })
-              .eq("id", rpcData.order_id);
+            const mergeRes = await mergeOrderAttribution({
+              orderId: rpcData.order_id,
+              metaTracking: nonNullMetaPatch,
+              client,
+            });
+            if (!mergeRes.success) {
+              console.warn("[Storefront Order] Failed to merge meta_tracking:", mergeRes.error);
+            }
           } catch (attrErr) {
             console.warn("[Storefront Order] Failed to update attribution with meta_tracking:", attrErr);
           }
@@ -941,18 +941,6 @@ export async function placeStorefrontOrderAction(
           discount_total: cleanDiscountTotal,
           grand_total: cleanGrandTotal,
           customer_note: resolvedCustomerNote,
-          attribution: {
-            source: "direct_storefront_web",
-            client_timestamp: new Date().toISOString(),
-            zero_items_phone_order: !hasItems,
-            last_sync_status: finalStatus,
-            was_pending_updated: wasPending,
-            was_incomplete_upgraded: wasIncomplete,
-            has_other_orders: hasOtherOrders,
-            other_order_numbers: otherOrderNumbers,
-            other_orders: otherOrdersList,
-            meta_tracking: metaTracking,
-          },
           updated_at: new Date().toISOString(),
         };
 
@@ -968,6 +956,30 @@ export async function placeStorefrontOrderAction(
             error: safePublicErrorMessage("অর্ডার আপডেট করতে সমস্যা হয়েছে।"),
           };
         }
+
+        const nonNullMetaPatch: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(metaTracking)) {
+          if (v !== null && v !== undefined) {
+            nonNullMetaPatch[k] = v;
+          }
+        }
+
+        await mergeOrderAttribution({
+          orderId: orderDbId,
+          topLevel: {
+            source: "direct_storefront_web",
+            client_timestamp: new Date().toISOString(),
+            zero_items_phone_order: !hasItems,
+            last_sync_status: finalStatus,
+            was_pending_updated: wasPending,
+            was_incomplete_upgraded: wasIncomplete,
+            has_other_orders: hasOtherOrders,
+            other_order_numbers: otherOrderNumbers,
+            other_orders: otherOrdersList,
+          },
+          metaTracking: nonNullMetaPatch,
+          client,
+        });
       } else {
         // Create a brand new order record.
         // Omit order_number so PostgreSQL trigger trg_orders_number automatically assigns sequence.

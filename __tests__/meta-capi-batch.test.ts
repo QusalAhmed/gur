@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NonRetriableError } from "inngest";
 
-const { mockSendCapiEvents } = vi.hoisted(() => ({
+const { mockSendCapiEvents, mockRecordPurchaseOutcome } = vi.hoisted(() => ({
   mockSendCapiEvents: vi.fn(),
+  mockRecordPurchaseOutcome: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("@/lib/facebook-capi", async (importOriginal) => {
@@ -10,6 +11,14 @@ vi.mock("@/lib/facebook-capi", async (importOriginal) => {
   return {
     ...actual,
     sendCapiEvents: mockSendCapiEvents,
+  };
+});
+
+vi.mock("@/lib/order-attribution", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/order-attribution")>();
+  return {
+    ...actual,
+    recordOrderPurchaseCapiOutcome: mockRecordPurchaseOutcome,
   };
 });
 
@@ -272,5 +281,82 @@ describe("dispatchMetaCapiBatch retry & error handling", () => {
     });
     expect(mockSendCapiEvents).toHaveBeenNthCalledWith(2, [sampleEvent("evt-prod")], undefined);
     expect(mockSendCapiEvents).toHaveBeenNthCalledWith(3, [sampleEvent("evt-prod")], undefined);
+  });
+
+  it("records purchase_event_sent_at via recordOrderPurchaseCapiOutcome when tracked Purchase succeeds", async () => {
+    mockSendCapiEvents.mockResolvedValueOnce({
+      success: true,
+      data: { events_received: 1 },
+    });
+
+    const purchaseEvent = {
+      eventName: "Purchase" as const,
+      eventId: "MOL-2612-00099",
+      eventSourceUrl: "https://khatikhejurgur.shop/",
+      actionSource: "website" as const,
+      userData: { ph: "01711111111", fbp: "fb.1.123.456", fbc: "fb.1.123.abc" },
+      customData: { value: 1200, currency: "BDT", order_id: "MOL-2612-00099" },
+    };
+
+    const result = await dispatchMetaCapiBatch([
+      {
+        data: {
+          event: purchaseEvent,
+          orderTracking: {
+            orderId: "11111111-1111-4111-8111-111111111111",
+            orderNumber: "MOL-2612-00099",
+            eventId: "MOL-2612-00099",
+          },
+        },
+      },
+    ]);
+
+    expect(result.processedCount).toBe(1);
+    expect(mockRecordPurchaseOutcome).toHaveBeenCalledTimes(1);
+    expect(mockRecordPurchaseOutcome).toHaveBeenCalledWith(
+      expect.objectContaining({
+        orderId: "11111111-1111-4111-8111-111111111111",
+        eventId: "MOL-2612-00099",
+        success: true,
+      })
+    );
+  });
+
+  it("records purchase_event_error when tracked Purchase fails transiently or permanently", async () => {
+    mockSendCapiEvents.mockResolvedValueOnce({
+      success: false,
+      status: 500,
+      error: "Meta 500",
+    });
+
+    const purchaseEvent = {
+      eventName: "Purchase" as const,
+      eventId: "MOL-2612-00100",
+      userData: { ph: "01711111111" },
+    };
+
+    await expect(
+      dispatchMetaCapiBatch([
+        {
+          data: {
+            event: purchaseEvent,
+            orderTracking: {
+              orderId: "22222222-2222-4222-8222-222222222222",
+              orderNumber: "MOL-2612-00100",
+              eventId: "MOL-2612-00100",
+            },
+          },
+        },
+      ])
+    ).rejects.toThrow("Meta 500");
+
+    expect(mockRecordPurchaseOutcome).toHaveBeenCalledWith(
+      expect.objectContaining({
+        orderId: "22222222-2222-4222-8222-222222222222",
+        eventId: "MOL-2612-00100",
+        success: false,
+        error: "Meta 500",
+      })
+    );
   });
 });

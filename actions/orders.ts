@@ -2169,18 +2169,7 @@ export async function createAdminOrderAction(savedOrder: Order): Promise<Order> 
     pause_reason: savedOrder.pause_reason ? savedOrder.pause_reason.trim() : null,
     is_urgent: Boolean(savedOrder.is_urgent),
     items: savedOrder.items || [],
-    notes:
-      savedOrder.notes && savedOrder.notes.length > 0
-        ? savedOrder.notes
-        : [
-            {
-              id: `note-${Date.now()}`,
-              author: actorName,
-              text: `Order recorded via ${savedOrder.channel?.toUpperCase() || "ADMIN"}.`,
-              type: "internal",
-              created_at: formatDateTime(nowStr),
-            },
-          ],
+    notes: savedOrder.notes && savedOrder.notes.length > 0 ? savedOrder.notes : [],
     events:
       savedOrder.events && savedOrder.events.length > 0
         ? savedOrder.events

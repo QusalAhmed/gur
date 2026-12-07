@@ -1,6 +1,10 @@
 import { NonRetriableError, StepError } from "inngest";
 import { inngest } from "@/lib/inngest/client";
 import { sendCapiEvents, type CapiEventParams } from "@/lib/facebook-capi";
+import {
+  recordOrderPurchaseCapiOutcome,
+  type MetaCapiOrderTracking,
+} from "@/lib/order-attribution";
 import type { MetaCapiEventData } from "@/lib/inngest/events";
 
 export type MetaCapiGroupOutcome =
@@ -49,6 +53,35 @@ function isNonRetriableMetaFailure(result: {
   return false;
 }
 
+async function recordBatchOrderTrackingOutcomes(
+  groupItems: Array<{ event: CapiEventParams; orderTracking?: MetaCapiOrderTracking }>,
+  success: boolean,
+  errorMessage?: string
+): Promise<void> {
+  const tracked = groupItems.filter(
+    (item): item is { event: CapiEventParams; orderTracking: MetaCapiOrderTracking } =>
+      Boolean(item.orderTracking?.orderId)
+  );
+  if (tracked.length === 0) return;
+
+  const dispatchedAt = new Date().toISOString();
+  await Promise.allSettled(
+    tracked.map((item) =>
+      recordOrderPurchaseCapiOutcome({
+        orderId: item.orderTracking.orderId,
+        eventId:
+          item.orderTracking.eventId ||
+          item.event.eventId ||
+          item.orderTracking.orderNumber ||
+          item.orderTracking.orderId,
+        success,
+        error: errorMessage,
+        dispatchedAt,
+      })
+    )
+  );
+}
+
 export async function dispatchMetaCapiBatch(
   events: Array<{ data?: unknown }>,
   runStep: MetaCapiStepRunner = (_id, fn) => fn()
@@ -57,7 +90,10 @@ export async function dispatchMetaCapiBatch(
   processedCount: number;
   metaResponse?: any;
 }> {
-  const groups = new Map<string, CapiEventParams[]>();
+  const groups = new Map<
+    string,
+    Array<{ event: CapiEventParams; orderTracking?: MetaCapiOrderTracking }>
+  >();
 
   for (const ev of events) {
     const payload = ev.data as MetaCapiEventData | undefined;
@@ -65,7 +101,10 @@ export async function dispatchMetaCapiBatch(
 
     const code = payload.testEventCode?.trim() || "";
     const list = groups.get(code) || [];
-    list.push(payload.event);
+    list.push({
+      event: payload.event,
+      orderTracking: payload.orderTracking,
+    });
     groups.set(code, list);
   }
 
@@ -78,7 +117,8 @@ export async function dispatchMetaCapiBatch(
   const retriableFailures: string[] = [];
   const permanentFailures: string[] = [];
 
-  for (const [testEventCode, capiEventList] of groups.entries()) {
+  for (const [testEventCode, groupItems] of groups.entries()) {
+    const capiEventList = groupItems.map((item) => item.event);
     const stepId = testEventCode
       ? `dispatch-batch-to-meta:${testEventCode}`
       : "dispatch-batch-to-meta";
@@ -92,6 +132,7 @@ export async function dispatchMetaCapiBatch(
 
         if (!result.success) {
           const errorMessage = result.error || "Meta CAPI batch dispatch failed";
+          await recordBatchOrderTrackingOutcomes(groupItems, false, errorMessage);
           if (isNonRetriableMetaFailure(result)) {
             return {
               success: false,
@@ -103,6 +144,8 @@ export async function dispatchMetaCapiBatch(
           }
           throw new Error(errorMessage);
         }
+
+        await recordBatchOrderTrackingOutcomes(groupItems, true);
 
         return {
           success: true,

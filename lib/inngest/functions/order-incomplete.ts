@@ -2,6 +2,7 @@ import { inngest } from "@/lib/inngest/client";
 import { sendAdminOrderNotification } from "@/lib/brevo";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { createNotificationInternal } from "@/lib/notifications-service";
+import { mergeOrderAttribution } from "@/lib/order-attribution";
 import type { OrderIncompleteEventData } from "@/lib/inngest/events";
 
 export const orderIncompleteFunction = inngest.createFunction(
@@ -105,19 +106,17 @@ export const orderIncompleteFunction = inngest.createFunction(
         console.warn("[orderIncompleteFunction] In-app notification creation error:", notifErr);
       }
 
-      // 4. Persist notification timestamp to prevent duplicate notifications
+      // 4. Persist notification timestamp atomically to prevent duplicate notifications without clobbering meta_tracking
       const nowIso = new Date().toISOString();
-      await supabaseAdmin
-        .from("orders")
-        .update({
-          attribution: {
-            ...currentAttr,
-            incomplete_notified_at: nowIso,
-            brevo_incomplete_notified_at: nowIso,
-            in_app_notification_id: inAppNotifRes?.data?.id || null,
-          },
-        })
-        .eq("id", orderId);
+      await mergeOrderAttribution({
+        orderId,
+        topLevel: {
+          incomplete_notified_at: nowIso,
+          brevo_incomplete_notified_at: nowIso,
+          in_app_notification_id: inAppNotifRes?.data?.id || null,
+        },
+        client: supabaseAdmin,
+      });
 
       return {
         success: true,

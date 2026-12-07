@@ -6,7 +6,6 @@ import { orderIncompleteFunction } from "@/lib/inngest/functions/order-incomplet
 import {
   notificationEmailFunction,
   notificationSmsFunction,
-  metaCapiPurchaseFunction,
 } from "@/lib/inngest/functions/notification-direct";
 import { notificationPushFunction } from "@/lib/inngest/functions/notification-push";
 import {
@@ -27,7 +26,6 @@ export const { GET, POST, PUT } = serve({
     notificationEmailFunction,
     notificationSmsFunction,
     notificationPushFunction,
-    metaCapiPurchaseFunction,
     outboxRecoveryCronFunction,
     outboxSweepEventFunction,
     metaCapiBatchDispatcherFunction,

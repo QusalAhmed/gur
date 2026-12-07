@@ -3332,6 +3332,15 @@ export type Database = {
         Args: { p_order_numbers: string[] }
         Returns: number
       }
+      merge_order_attribution: {
+        Args: {
+          p_meta_tracking?: Json
+          p_order_id: string
+          p_sms_sent?: Json
+          p_top_level?: Json
+        }
+        Returns: Json
+      }
       process_storefront_order: {
         Args: {
           p_address_line?: string

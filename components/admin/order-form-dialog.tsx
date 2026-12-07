@@ -795,23 +795,6 @@ export function OrderFormDialog({
                   });
                 }
               }
-              if (finalNotes.length === 0) {
-                finalNotes.push({
-                  id: `note-${Date.now()}`,
-                  author: "Admin Staff",
-                  text: valid.items.length > 0
-                    ? `Manual order created with ${valid.items.length} product(s) via ${valid.channel.toUpperCase()} channel.${
-                        !isDelivered && finalAdvancePaid > 0
-                          ? ` Advance payment: ৳ ${finalAdvancePaid.toLocaleString()} recorded.`
-                          : isDelivered && finalAmountPaid > 0
-                            ? ` Payment after delivery: ৳ ${finalAmountPaid.toLocaleString()} recorded.`
-                            : ""
-                      }${valid.courier_name ? ` Assigned courier: ${valid.courier_name}.` : ""}`
-                    : `Draft ${valid.status === "incomplete_order" ? "incomplete" : "pending"} order created without product items via ${valid.channel.toUpperCase()} channel.`,
-                  type: "internal",
-                  created_at: nowStr,
-                });
-              }
               return finalNotes;
             })(),
             events: [

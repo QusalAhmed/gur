@@ -4,6 +4,7 @@ import { formatDateTime } from "@/lib/utils";
 import { isValidUuid } from "@/lib/security";
 import { parseDatabaseError, DatabaseOperationError } from "@/lib/supabase/error-handler";
 import { triggerCapiPurchaseInternal } from "@/lib/capi-service";
+import { mergeOrderAttribution } from "@/lib/order-attribution";
 import { sanitizeCourierName } from "@/lib/validations/order";
 import {
   getOrderAdvancePaid,
@@ -153,7 +154,6 @@ export async function persistOrderUpdateInternal(
     ...(normalizedSendingDate !== undefined ? { sending_date: normalizedSendingDate } : {}),
     ...(updatedOrder.pause_reason !== undefined ? { pause_reason: updatedOrder.pause_reason ? updatedOrder.pause_reason.trim() : null } : {}),
     ...(updatedOrder.is_urgent !== undefined ? { is_urgent: Boolean(updatedOrder.is_urgent) } : {}),
-    ...(updatedOrder.attribution ? { attribution: updatedOrder.attribution } : {}),
     cancel_reason: updatedOrder.cancel_reason || null,
     shipping_method_name: sanitizeCourierName(updatedOrder.courier_name) || null,
     ...(updatedOrder.courier_consignment_id !== undefined
@@ -219,6 +219,33 @@ export async function persistOrderUpdateInternal(
       .maybeSingle();
     orderUuid = existingOrder?.id;
     dbRowInfo = existingOrder || undefined;
+  }
+
+  if (orderUuid && updatedOrder.attribution && typeof updatedOrder.attribution === "object") {
+    const attrObj = updatedOrder.attribution as Record<string, any>;
+    const { meta_tracking: rawMeta, sms_sent: rawSms, ...topLevelAttr } = attrObj;
+
+    const cleanMetaPatch: Record<string, unknown> | undefined =
+      rawMeta && typeof rawMeta === "object" && !Array.isArray(rawMeta)
+        ? Object.fromEntries(
+            Object.entries(rawMeta).filter(([, v]) => v !== null && v !== undefined)
+          )
+        : undefined;
+
+    const cleanSmsPatch: Record<string, unknown> | undefined =
+      rawSms && typeof rawSms === "object" && !Array.isArray(rawSms)
+        ? Object.fromEntries(
+            Object.entries(rawSms).filter(([, v]) => v !== null && v !== undefined)
+          )
+        : undefined;
+
+    await mergeOrderAttribution({
+      orderId: orderUuid,
+      topLevel: topLevelAttr,
+      metaTracking: cleanMetaPatch,
+      smsSent: cleanSmsPatch,
+      client,
+    });
   }
 
   // Record timeline events when pause, sending_date, or urgency changes

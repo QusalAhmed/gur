@@ -1,6 +1,7 @@
 import type { BrevoSendEmailPayload } from "@/lib/brevo";
 import type { OrderSmsStatus } from "@/lib/sms/smsbangladesh";
 import type { CapiEventParams } from "@/lib/facebook-capi";
+import type { MetaCapiOrderTracking } from "@/lib/order-attribution";
 import type { StorefrontOrderItem } from "@/actions/storefront-order";
 
 export interface OrderCreatedEventData {
@@ -109,14 +110,10 @@ export interface NotificationPushSendEventData {
   limit?: number;
 }
 
-export interface MetaCapiPurchaseEventData {
-  outboxEventId?: string;
-  orderIdOrNumber: string;
-}
-
 export interface MetaCapiEventData {
   event: CapiEventParams;
   testEventCode?: string;
+  orderTracking?: MetaCapiOrderTracking;
 }
 
 export interface SteadfastBulkBookingEventData {
@@ -157,9 +154,6 @@ export type InngestEvents = {
   };
   "notification.push.send": {
     data: NotificationPushSendEventData;
-  };
-  "meta.capi.purchase": {
-    data: MetaCapiPurchaseEventData;
   };
   "outbox.sweep": {
     data: {
