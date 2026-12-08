@@ -156,16 +156,6 @@ export function OrderChecklistDialog({
             <div style={{ fontSize: "14px", fontWeight: "bold", lineHeight: 1.2 }}>
               {displayName}
             </div>
-            <div
-              style={{
-                fontSize: "12px",
-                fontWeight: 800,
-                marginTop: "2px",
-                letterSpacing: "0.5px",
-              }}
-            >
-              === PACKING CHECK LIST ===
-            </div>
             <div style={{ fontSize: "9px", color: "#333", marginTop: "2px" }}>
               {nowFormatted}
             </div>
