@@ -24,6 +24,7 @@ interface DataTablePaginationProps<TData> {
   table: Table<TData>;
   pageSizeOptions?: number[];
   showSelectedCount?: boolean;
+  selectedRowCount?: number;
   isFetching?: boolean;
 }
 
@@ -83,9 +84,13 @@ export function DataTablePagination<TData>({
   table,
   pageSizeOptions = [10, 20, 30, 50],
   showSelectedCount = true,
+  selectedRowCount,
   isFetching = false,
 }: DataTablePaginationProps<TData>) {
-  const selectedCount = table.getFilteredSelectedRowModel().rows.length;
+  const selectedCount =
+    selectedRowCount !== undefined
+      ? selectedRowCount
+      : table.getFilteredSelectedRowModel().rows.length;
   // Use table.getRowCount() which handles server-side manual pagination rowCount option
   const rowCountFromTable = table.getRowCount();
   const totalCount =

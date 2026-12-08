@@ -760,7 +760,17 @@ export async function getOrdersAction(
 
   const fullSelect = `
     *,
-    order_items (*),
+    order_items (
+      *,
+      products (id, name, name_bn),
+      product_variants (
+        id,
+        name,
+        name_bn,
+        weight_grams,
+        products (id, name, name_bn)
+      )
+    ),
     order_events (*),
     order_notes (*)
   `;
@@ -931,7 +941,17 @@ export async function getOrderAction(idOrNumber: string): Promise<Order | null> 
 
   const fullSelect = `
     *,
-    order_items (*),
+    order_items (
+      *,
+      products (id, name, name_bn),
+      product_variants (
+        id,
+        name,
+        name_bn,
+        weight_grams,
+        products (id, name, name_bn)
+      )
+    ),
     order_events (*),
     order_notes (*)
   `;
@@ -1144,7 +1164,13 @@ export async function getOrdersByIdsAction(
       order_items (
         *,
         products (id, name, name_bn),
-        product_variants (id, name, name_bn)
+        product_variants (
+          id,
+          name,
+          name_bn,
+          weight_grams,
+          products (id, name, name_bn)
+        )
       ),
       order_events (*),
       order_notes (*)
@@ -1193,7 +1219,13 @@ export async function getPrintQueueOrdersAction(): Promise<Order[]> {
       order_items (
         *,
         products (id, name, name_bn),
-        product_variants (id, name, name_bn)
+        product_variants (
+          id,
+          name,
+          name_bn,
+          weight_grams,
+          products (id, name, name_bn)
+        )
       ),
       order_events (*),
       order_notes (*)
@@ -1303,7 +1335,13 @@ export async function updateOrderDispatchSettingsAction(
       order_items (
         *,
         products (id, name, name_bn),
-        product_variants (id, name, name_bn)
+        product_variants (
+          id,
+          name,
+          name_bn,
+          weight_grams,
+          products (id, name, name_bn)
+        )
       ),
       order_events (*),
       order_notes (*)

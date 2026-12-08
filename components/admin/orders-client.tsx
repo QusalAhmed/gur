@@ -175,8 +175,8 @@ import {
   FormFieldDescription,
 } from "@/components/ui/tanstack-form";
 import { cn, formatDate, formatDateTime, sortNotesNewestFirst } from "@/lib/utils";
-import { ColumnDef, PaginationState, SortingState } from "@tanstack/react-table";
-import { DataTable, DataTableColumnHeader } from "@/components/ui/data-table";
+import { ColumnDef, PaginationState, RowSelectionState, SortingState } from "@tanstack/react-table";
+import { DataTable, DataTableColumnHeader, pruneRowSelectionIds } from "@/components/ui/data-table";
 import { Checkbox } from "@/components/ui/checkbox";
 import { OrderFormDialog } from "@/components/admin/order-form-dialog";
 import { OrderDetailsSheet } from "@/components/admin/order-details-sheet";
@@ -360,6 +360,35 @@ export function OrdersClient() {
   const [sorting, setSorting] = React.useState<SortingState>([
     { id: sortByParam, desc: sortOrderParam === "desc" },
   ]);
+  const [rowSelection, setRowSelection] = React.useState<RowSelectionState>({});
+
+  // Clear cross-page selection when switching status tab or changing search/filters
+  const selectionScopeKey = `${selectedTab}|${channelFilter}|${paymentFilter}|${debouncedSearch}|${fromParam}|${toParam}`;
+  const prevSelectionScopeKeyRef = React.useRef(selectionScopeKey);
+  React.useEffect(() => {
+    if (prevSelectionScopeKeyRef.current !== selectionScopeKey) {
+      prevSelectionScopeKeyRef.current = selectionScopeKey;
+      setRowSelection({});
+    }
+  }, [selectionScopeKey]);
+
+  const pruneSelectionForUpdatedOrder = React.useCallback(
+    (updated: Order) => {
+      let leftActiveTab = false;
+      if (selectedTab === "paused") {
+        leftActiveTab = !updated.is_paused;
+      } else if (selectedTab === "reprint_required") {
+        leftActiveTab = !isOrderReprintRequired(updated);
+      } else if (selectedTab !== "all") {
+        leftActiveTab = updated.status !== selectedTab;
+      }
+
+      if (leftActiveTab) {
+        setRowSelection((prev) => pruneRowSelectionIds(prev, [updated.id]));
+      }
+    },
+    [selectedTab]
+  );
 
   // Track if search query change was initiated by direct user keyboard input
   const isUserTypingRef = React.useRef(false);
@@ -760,6 +789,7 @@ export function OrdersClient() {
       setBulkSelectedOrders((prev) =>
         prev.map((o) => (o.id === updated.id ? updated : o))
       );
+      pruneSelectionForUpdatedOrder(updated);
 
       // 3. Clear any stale error messages from previous attempts
       setStatusError(null);
@@ -847,6 +877,7 @@ export function OrdersClient() {
       setBulkSelectedOrders((prev) =>
         prev.map((o) => (o.id === updated.id ? updated : o))
       );
+      pruneSelectionForUpdatedOrder(updated);
       setIsStatusOpen(false);
       setStatusError(null);
 
@@ -1004,6 +1035,7 @@ export function OrdersClient() {
         setSelectedOrder(null);
         setIsViewOpen(false);
       }
+      setRowSelection((prev) => pruneRowSelectionIds(prev, [deletedId]));
       setIsDeleteOpen(false);
       showToast(`Order ${deletedId} permanently deleted and synced.`, "destructive");
     },
@@ -1016,11 +1048,13 @@ export function OrdersClient() {
   const bulkStatusMutation = useMutation({
     mutationFn: async ({
       orderIds,
+      selectedOrders,
       targetStatus,
       batchNote,
       courierName,
     }: {
       orderIds: string[];
+      selectedOrders?: Order[];
       targetStatus: Order["status"];
       batchNote?: string;
       courierName?: string;
@@ -1028,7 +1062,10 @@ export function OrdersClient() {
       // If advancing to processing with Steadfast Courier in bulk, call Steadfast Bulk API
       const isSteadfast = (courierName || "").toLowerCase().includes("steadfast");
       if (targetStatus === "processing" && isSteadfast) {
-        const selectedOrdersList = orders.filter((o) => orderIds.includes(o.id));
+        const selectedOrdersList =
+          selectedOrders && selectedOrders.length > 0
+            ? selectedOrders
+            : orders.filter((o) => orderIds.includes(o.id));
         if (selectedOrdersList.length > 0) {
           try {
             const bulkBookingRes = await bookSteadfastBulkParcelsAction(selectedOrdersList);
@@ -1629,6 +1666,7 @@ export function OrdersClient() {
 
     bulkStatusMutation.mutate({
       orderIds: effectiveBulkSelectedOrders.map((o) => o.id),
+      selectedOrders: effectiveBulkSelectedOrders,
       targetStatus: bulkTargetStatus,
       batchNote: bulkStatusNote,
       courierName: isAdvancingToDispatch ? (cleanBulkCourier || undefined) : undefined,
@@ -1806,6 +1844,7 @@ export function OrdersClient() {
           if (selectedOrder?.id === res.order.id) {
             setSelectedOrder(res.order);
           }
+          pruneSelectionForUpdatedOrder(res.order);
           setIsDispatchScheduleOpen(false);
           showToast(`Dispatch schedule & priority saved for ${res.order.id}.`, "success");
         } else {
@@ -3817,6 +3856,8 @@ export function OrdersClient() {
             rowCount={totalCount}
             pagination={paginationState}
             onPaginationChange={handlePaginationChange}
+            rowSelection={rowSelection}
+            onRowSelectionChange={setRowSelection}
             manualSorting={true}
             sorting={sorting}
             onSortingChange={handleSortingChange}
@@ -4243,6 +4284,7 @@ export function OrdersClient() {
         isNotePending={addNoteMutation.isPending}
         onUpdateOrder={(updated) => {
           setSelectedOrder(updated);
+          pruneSelectionForUpdatedOrder(updated);
           queryClient.invalidateQueries({ queryKey: ["admin", "orders"] });
         }}
       />

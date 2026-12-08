@@ -29,7 +29,18 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { DataTablePagination } from "./data-table-pagination";
 import { DataTableViewOptions } from "./data-table-view-options";
+import {
+  buildRowLookupMap,
+  resolveSelectedRowsAcrossPages,
+  syncSelectedRowCache,
+} from "./selection-utils";
 import { cn } from "@/lib/utils";
+
+function defaultGetRowId<TData>(row: TData, index: number): string {
+  return row && typeof row === "object" && "id" in row && (row as { id?: unknown }).id != null
+    ? String((row as { id?: unknown }).id)
+    : String(index);
+}
 
 export interface DataTableProps<TData, TValue> {
   columns: ColumnDef<TData, TValue>[];
@@ -57,12 +68,14 @@ export interface DataTableProps<TData, TValue> {
   className?: string;
   cellClassName?: string;
 
-  // Server-side / controlled pagination & sorting:
+  // Server-side / controlled pagination, selection & sorting:
   manualPagination?: boolean;
   pageCount?: number;
   rowCount?: number;
   pagination?: PaginationState;
   onPaginationChange?: OnChangeFn<PaginationState>;
+  rowSelection?: RowSelectionState;
+  onRowSelectionChange?: OnChangeFn<RowSelectionState>;
   manualSorting?: boolean;
   initialSorting?: SortingState;
   sorting?: SortingState;
@@ -95,10 +108,7 @@ export function DataTable<TData, TValue>({
   onRowClick,
   renderSubRow,
   isRowExpanded,
-  getRowId = (row: TData, index: number) =>
-    row && typeof row === "object" && "id" in row && (row as { id?: unknown }).id != null
-      ? String((row as { id?: unknown }).id)
-      : String(index),
+  getRowId = defaultGetRowId,
   className,
   cellClassName,
 
@@ -108,6 +118,8 @@ export function DataTable<TData, TValue>({
   rowCount,
   pagination: controlledPagination,
   onPaginationChange,
+  rowSelection: controlledRowSelection,
+  onRowSelectionChange,
   manualSorting = false,
   initialSorting,
   sorting: controlledSorting,
@@ -134,12 +146,26 @@ export function DataTable<TData, TValue>({
 
   const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>([]);
   const [columnVisibility, setColumnVisibility] = React.useState<VisibilityState>({});
-  const [rowSelection, setRowSelection] = React.useState<RowSelectionState>({});
+  const [internalRowSelection, setInternalRowSelection] = React.useState<RowSelectionState>({});
   const [globalFilter, setGlobalFilter] = React.useState("");
 
   const effectiveSorting = controlledSorting !== undefined ? controlledSorting : internalSorting;
   const effectivePagination =
     controlledPagination !== undefined ? controlledPagination : internalPagination;
+  const effectiveRowSelection =
+    controlledRowSelection !== undefined ? controlledRowSelection : internalRowSelection;
+
+  // Preserve full row objects for rows selected on previous server-paginated pages
+  const selectedRowsCacheRef = React.useRef<Map<string, TData>>(new Map());
+
+  const currentPageRowMap = React.useMemo(
+    () => buildRowLookupMap(data, getRowId),
+    [data, getRowId]
+  );
+
+  React.useEffect(() => {
+    syncSelectedRowCache(selectedRowsCacheRef.current, effectiveRowSelection, currentPageRowMap);
+  }, [effectiveRowSelection, currentPageRowMap]);
 
   const table = useReactTable({
     data,
@@ -154,7 +180,7 @@ export function DataTable<TData, TValue>({
       pagination: effectivePagination,
       columnFilters,
       columnVisibility,
-      rowSelection,
+      rowSelection: effectiveRowSelection,
       globalFilter: enableGlobalFilter ? globalFilter : undefined,
     },
     enableRowSelection,
@@ -163,7 +189,7 @@ export function DataTable<TData, TValue>({
     onPaginationChange: onPaginationChange ?? setInternalPagination,
     onColumnFiltersChange: setColumnFilters,
     onColumnVisibilityChange: setColumnVisibility,
-    onRowSelectionChange: setRowSelection,
+    onRowSelectionChange: onRowSelectionChange ?? setInternalRowSelection,
     onGlobalFilterChange: setGlobalFilter,
     getCoreRowModel: getCoreRowModel(),
     getFilteredRowModel: manualPagination ? undefined : getFilteredRowModel(),
@@ -178,17 +204,38 @@ export function DataTable<TData, TValue>({
   });
 
   const selectedRows = React.useMemo(() => {
-    if (!mounted || !enableRowSelection || !rowSelection || Object.keys(rowSelection).length === 0) {
+    if (!mounted || !enableRowSelection) {
       return [];
     }
-    return table.getFilteredSelectedRowModel().rows.map((r) => r.original);
-  }, [mounted, enableRowSelection, rowSelection, table]);
+    if (!manualPagination) {
+      if (Object.keys(effectiveRowSelection).length === 0) {
+        return [];
+      }
+      return table.getFilteredSelectedRowModel().rows.map((r) => r.original);
+    }
+    return resolveSelectedRowsAcrossPages(
+      effectiveRowSelection,
+      currentPageRowMap,
+      selectedRowsCacheRef.current
+    );
+  }, [mounted, enableRowSelection, effectiveRowSelection, manualPagination, table, currentPageRowMap]);
 
   const selectedCount = selectedRows.length;
+  const currentPageSelectedCount = React.useMemo(() => {
+    if (!mounted || !enableRowSelection) return 0;
+    let count = 0;
+    for (const id of currentPageRowMap.keys()) {
+      if (effectiveRowSelection[id]) {
+        count++;
+      }
+    }
+    return count;
+  }, [mounted, enableRowSelection, currentPageRowMap, effectiveRowSelection]);
 
-  const clearSelection = () => {
+  const clearSelection = React.useCallback(() => {
+    selectedRowsCacheRef.current.clear();
     table.resetRowSelection();
-  };
+  }, [table]);
 
   if (!mounted) {
     return (
@@ -299,6 +346,11 @@ export function DataTable<TData, TValue>({
             <CheckSquare className="h-4 w-4 text-amber-600" />
             <span className="font-semibold text-foreground">
               {selectedCount} item{selectedCount > 1 ? "s" : ""} selected
+              {manualPagination && selectedCount !== currentPageSelectedCount && (
+                <span className="ml-1.5 font-normal text-muted-foreground">
+                  ({currentPageSelectedCount} on this page)
+                </span>
+              )}
             </span>
             <Button
               variant="ghost"
@@ -481,6 +533,7 @@ export function DataTable<TData, TValue>({
             table={table}
             pageSizeOptions={pageSizeOptions}
             showSelectedCount={enableRowSelection}
+            selectedRowCount={selectedCount}
             isFetching={isFetching}
           />
         )}

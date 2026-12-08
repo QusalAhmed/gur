@@ -1,148 +1,9 @@
 import { describe, it, expect } from "vitest";
 import type { Order } from "@/types/order";
+import { consolidateOrderChecklist, formatWeightKg } from "@/lib/order-checklist";
 
-function parseWeightFromText(rawText = ""): number | null {
-  if (!rawText || typeof rawText !== "string") return null;
-  const text = rawText.toLowerCase();
-
-  const kgMatch = text.match(/(\d+(?:\.\d+)?)\s*(?:kg|k\.g|kgs|কেজি|কিলো)/i);
-  if (kgMatch) return parseFloat(kgMatch[1]);
-
-  const gMatch = text.match(/(\d+(?:\.\d+)?)\s*(?:gm|gms|gram|grams|g|গ্রাম|গ্রা)(?![a-z])/i);
-  if (gMatch) return parseFloat(gMatch[1]) / 1000;
-
-  return null;
-}
-
-function extractUnitWeightKg(variantName = "", productName = "", sku = ""): number {
-  const variantWeight = parseWeightFromText(variantName);
-  if (variantWeight !== null) return variantWeight;
-
-  const productWeight = parseWeightFromText(productName);
-  if (productWeight !== null) return productWeight;
-
-  const skuWeight = parseWeightFromText(sku);
-  if (skuWeight !== null) return skuWeight;
-
-  return 1;
-}
-
-// Pure helper function modeling the consolidation logic in OrderChecklistDialog
-function consolidateOrders(orders: Order[]) {
-  const map = new Map<string, {
-    key: string;
-    product_name: string;
-    variant_name: string;
-    sku: string;
-    total_quantity: number;
-    total_weight_kg: number;
-    order_ids: string[];
-    combo_sources?: Array<{ combo_name: string; count: number }>;
-  }>();
-  const idToKey = new Map<string, string>();
-  const attrsToKey = new Map<string, string>();
-
-  const resolveKey = (varId: string, attrsKey: string): string => {
-    let key = (varId && idToKey.get(varId)) || attrsToKey.get(attrsKey);
-    if (!key) {
-      key = varId ? `var_${varId}`.toLowerCase() : attrsKey;
-    }
-    if (varId) idToKey.set(varId, key);
-    attrsToKey.set(attrsKey, key);
-    return key;
-  };
-
-  for (const order of orders) {
-    if (!order.items || !Array.isArray(order.items)) continue;
-
-    for (const item of order.items) {
-      const isComboItem = Boolean(item.is_combo) || (Array.isArray(item.combo_components) && item.combo_components.length > 0);
-
-      if (isComboItem && Array.isArray(item.combo_components) && item.combo_components.length > 0) {
-        const comboQty = Number(item.quantity) || 1;
-        const comboName = (item.product_name || "Combo").trim();
-
-        for (const comp of item.combo_components) {
-          const compProdName = (comp.product_name || "Unknown Product").trim();
-          const compVarName = (comp.variant_name || "").trim();
-          const compSku = (comp.sku || "").trim();
-          const compVarId = (comp as any).component_variant_id ? String((comp as any).component_variant_id).trim() : "";
-          const compAttrsKey = `${compProdName}___${compVarName}___${compSku}`.toLowerCase();
-          const key = resolveKey(compVarId, compAttrsKey);
-
-          const singleCompQty = Number(comp.quantity) || 1;
-          const totalCompQty = singleCompQty * comboQty;
-          const unitWeight = comp.weight_grams
-            ? comp.weight_grams / 1000
-            : extractUnitWeightKg(compVarName, compProdName, compSku);
-          const lineWeight = unitWeight * totalCompQty;
-
-          const existing = map.get(key);
-          if (existing) {
-            existing.total_quantity += totalCompQty;
-            existing.total_weight_kg += lineWeight;
-            if (!existing.order_ids.includes(order.id)) {
-              existing.order_ids.push(order.id);
-            }
-            if (!existing.combo_sources) existing.combo_sources = [];
-            const src = existing.combo_sources.find((s) => s.combo_name === comboName);
-            if (src) {
-              src.count += totalCompQty;
-            } else {
-              existing.combo_sources.push({ combo_name: comboName, count: totalCompQty });
-            }
-          } else {
-            map.set(key, {
-              key,
-              product_name: compProdName,
-              variant_name: compVarName,
-              sku: compSku,
-              total_quantity: totalCompQty,
-              total_weight_kg: lineWeight,
-              order_ids: [order.id],
-              combo_sources: [{ combo_name: comboName, count: totalCompQty }],
-            });
-          }
-        }
-      } else {
-        const prodName = (item.product_name || "Unknown Product").trim();
-        const variantName = (item.variant_name || "").trim();
-        const sku = (item.sku || "").trim();
-        const itemVarId = item.variant_id ? String(item.variant_id).trim() : "";
-        const itemAttrsKey = `${prodName}___${variantName}___${sku}`.toLowerCase();
-        const key = resolveKey(itemVarId, itemAttrsKey);
-
-        const qty = Number(item.quantity) || 1;
-        const unitWeight = extractUnitWeightKg(variantName, prodName, sku);
-        const lineWeight = unitWeight * qty;
-        const existing = map.get(key);
-
-        if (existing) {
-          existing.total_quantity += qty;
-          existing.total_weight_kg += lineWeight;
-          if (!existing.order_ids.includes(order.id)) {
-            existing.order_ids.push(order.id);
-          }
-        } else {
-          map.set(key, {
-            key,
-            product_name: prodName,
-            variant_name: variantName,
-            sku,
-            total_quantity: qty,
-            total_weight_kg: lineWeight,
-            order_ids: [order.id],
-          });
-        }
-      }
-    }
-  }
-
-  return Array.from(map.values());
-}
-
-describe("Combo Packing Checklist Consolidation", () => {
-  it("explodes combo items into exact physical jars with combo source tracking", () => {
+describe("Combo & Product Packing Checklist Consolidation", () => {
+  it("explodes combo items into physical components grouped by product with combo source tracking", () => {
     const orders = [
       {
         id: "ord-1",
@@ -208,25 +69,91 @@ describe("Combo Packing Checklist Consolidation", () => {
       },
     ];
 
-    const consolidated = consolidateOrders(orders as unknown as Order[]);
+    const consolidated = consolidateOrderChecklist(orders as unknown as Order[]);
 
     // Jhola Gur: 1 from ord-1 + 2 from ord-2 (combo x2) = 3 total
-    const jhola = consolidated.find((c) => c.sku === "GUR-JHOLA-1KG");
+    const jhola = consolidated.find((c) => c.product_name === "Jhola Gur");
     expect(jhola).toBeDefined();
     expect(jhola?.total_quantity).toBe(3);
-    expect(jhola?.total_weight_kg).toBe(3); // 1kg * 3
-    expect(jhola?.combo_sources).toEqual([
-      { combo_name: "Winter Special Combo", count: 2 },
-    ]);
+    expect(jhola?.total_weight_kg).toBe(3);
+    expect(jhola?.variations).toHaveLength(1);
+    expect(jhola?.variations[0].quantity).toBe(3);
 
     // Patali Gur: 0 loose + 2 from ord-2 (combo x2) = 2 total
-    const patali = consolidated.find((c) => c.sku === "GUR-PATALI-500G");
+    const patali = consolidated.find((c) => c.product_name === "Patali Gur");
     expect(patali).toBeDefined();
     expect(patali?.total_quantity).toBe(2);
-    expect(patali?.total_weight_kg).toBe(1.0); // 0.5kg * 2 = 1.0kg
-    expect(patali?.combo_sources).toEqual([
-      { combo_name: "Winter Special Combo", count: 2 },
+    expect(patali?.total_weight_kg).toBe(1.0);
+  });
+
+  it("groups multiple variations of the same product into one total weight and prefers Bangla names", () => {
+    const orders = [
+      {
+        id: "ord-bn-1",
+        items: [
+          {
+            id: "i1",
+            product_id: "prod-patali",
+            variant_id: "var-1kg",
+            sku: "PATALI-1KG",
+            product_name: "Patali Gur",
+            product_name_bn: "পাটালি গুড়",
+            variant_name: "1kg",
+            variant_name_bn: "১ কেজি",
+            quantity: 3,
+            weight_grams: 1000,
+          },
+          {
+            id: "i2",
+            product_id: "prod-patali",
+            variant_id: "var-500g",
+            sku: "PATALI-500G",
+            product_name: "Patali Gur",
+            product_name_bn: "পাটালি গুড়",
+            variant_name: "500g",
+            variant_name_bn: "৫০০ গ্রাম",
+            quantity: 2,
+            weight_grams: 500,
+          },
+        ],
+      },
+      {
+        id: "ord-bn-2",
+        items: [
+          {
+            id: "i3",
+            product_id: "prod-honey",
+            variant_id: "var-honey-500",
+            sku: "HONEY-500G",
+            product_name: "Sundarban Honey",
+            product_name_bn: null,
+            variant_name: "500g Jar",
+            variant_name_bn: null,
+            quantity: 2,
+            weight_grams: 500,
+          },
+        ],
+      },
+    ];
+
+    const consolidated = consolidateOrderChecklist(orders as unknown as Order[]);
+    expect(consolidated).toHaveLength(2);
+
+    const patali = consolidated.find((p) => p.product_name === "Patali Gur");
+    expect(patali).toBeDefined();
+    expect(patali?.display_name).toBe("পাটালি গুড়");
+    expect(patali?.total_quantity).toBe(5);
+    expect(patali?.total_weight_kg).toBe(4);
+    expect(formatWeightKg(patali!.total_weight_kg)).toBe("4 kg");
+    expect(patali?.variations.map((v) => ({ name: v.display_name, qty: v.quantity }))).toEqual([
+      { name: "১ কেজি", qty: 3 },
+      { name: "৫০০ গ্রাম", qty: 2 },
     ]);
+
+    const honey = consolidated.find((p) => p.product_name === "Sundarban Honey");
+    expect(honey?.display_name).toBe("Sundarban Honey");
+    expect(honey?.total_weight_kg).toBe(1);
+    expect(honey?.variations[0].display_name).toBe("500g Jar");
   });
 
   it("handles live DB format where weight_grams is 0 and parses weight from variant name", () => {
@@ -280,30 +207,28 @@ describe("Combo Packing Checklist Consolidation", () => {
       },
     ];
 
-    const consolidated = consolidateOrders(orders as unknown as Order[]);
+    const consolidated = consolidateOrderChecklist(orders as unknown as Order[]);
 
-    // Must be exploded into exactly 3 items
+    // Must be exploded into 3 distinct products
     expect(consolidated).toHaveLength(3);
 
-    const liquid = consolidated.find((c) => c.sku === "MOL-7443");
+    const liquid = consolidated.find((c) => c.product_name === "Liquid Gur");
     expect(liquid?.total_quantity).toBe(1);
-    expect(liquid?.total_weight_kg).toBe(1); // Parsed from "Standard Pack (1kg)"
+    expect(liquid?.total_weight_kg).toBe(1);
 
-    const grainy = consolidated.find((c) => c.sku === "MOL-4885");
+    const grainy = consolidated.find((c) => c.product_name === "Grainy Liquid Gur");
     expect(grainy?.total_quantity).toBe(1);
     expect(grainy?.total_weight_kg).toBe(1);
 
-    const patali = consolidated.find((c) => c.sku === "MOL-3497");
+    const patali = consolidated.find((c) => c.product_name === "Patali Gur");
     expect(patali?.total_quantity).toBe(1);
     expect(patali?.total_weight_kg).toBe(1);
 
-    // Total package weight must be 3kg
     const totalWeight = consolidated.reduce((acc, it) => acc + it.total_weight_kg, 0);
     expect(totalWeight).toBe(3);
   });
 
   it("reconciles key between component without variant_id and loose item with variant_id regardless of processing order", () => {
-    // Order 1: Loose item with variant_id = "v-liquid"
     const orderWithVariantId = {
       id: "ord-loose",
       order_number: "ORD-001",
@@ -319,7 +244,6 @@ describe("Combo Packing Checklist Consolidation", () => {
       ],
     };
 
-    // Order 2: Combo containing component with same name/sku but WITHOUT component_variant_id
     const orderWithoutVariantId = {
       id: "ord-combo",
       order_number: "ORD-002",
@@ -341,16 +265,24 @@ describe("Combo Packing Checklist Consolidation", () => {
       ],
     };
 
-    // Forward order: Loose item with variant_id processed first
-    const forwardConsolidated = consolidateOrders([orderWithVariantId, orderWithoutVariantId] as unknown as Order[]);
+    const forwardConsolidated = consolidateOrderChecklist([
+      orderWithVariantId,
+      orderWithoutVariantId,
+    ] as unknown as Order[]);
     expect(forwardConsolidated).toHaveLength(1);
     expect(forwardConsolidated[0].total_quantity).toBe(5);
+    expect(forwardConsolidated[0].variations).toHaveLength(1);
+    expect(forwardConsolidated[0].variations[0].quantity).toBe(5);
     expect(forwardConsolidated[0].order_ids).toHaveLength(2);
 
-    // Reverse order: Combo component without variant_id processed first
-    const reverseConsolidated = consolidateOrders([orderWithoutVariantId, orderWithVariantId] as unknown as Order[]);
+    const reverseConsolidated = consolidateOrderChecklist([
+      orderWithoutVariantId,
+      orderWithVariantId,
+    ] as unknown as Order[]);
     expect(reverseConsolidated).toHaveLength(1);
     expect(reverseConsolidated[0].total_quantity).toBe(5);
+    expect(reverseConsolidated[0].variations).toHaveLength(1);
+    expect(reverseConsolidated[0].variations[0].quantity).toBe(5);
     expect(reverseConsolidated[0].order_ids).toHaveLength(2);
   });
 });

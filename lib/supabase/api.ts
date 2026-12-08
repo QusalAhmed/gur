@@ -335,7 +335,7 @@ export function formatDbOrderRecord(data: any): Order {
   const nowStr = new Date().toISOString();
   const rawItems = data.order_items || data.items || [];
   const items: OrderItem[] = rawItems.map((it: any, idx: number) => {
-    const weightGrams = Number(it.weight_grams) || 0;
+    const weightGrams = Number(it.weight_grams) || Number(it.product_variants?.weight_grams) || 0;
     return {
       id: it.id || `item-db-${idx}-${it.sku}`,
       sku: it.sku || "",
@@ -345,9 +345,13 @@ export function formatDbOrderRecord(data: any): Order {
       unit_price: Number(it.unit_price) || 0,
       line_total: Number(it.line_total) || Number(it.quantity) * Number(it.unit_price),
       variant_id: it.variant_id,
-      product_id: it.product_id || null,
+      product_id: it.product_id || it.product_variants?.products?.id || null,
       image: it.image || null,
-      product_name_bn: it.product_name_bn || it.products?.name_bn || null,
+      product_name_bn:
+        it.product_name_bn ||
+        it.products?.name_bn ||
+        it.product_variants?.products?.name_bn ||
+        null,
       variant_name_bn: it.variant_name_bn || it.product_variants?.name_bn || null,
       is_combo: Boolean(it.is_combo),
       combo_components: Array.isArray(it.combo_components) ? it.combo_components : [],
