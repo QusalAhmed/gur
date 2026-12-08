@@ -870,7 +870,10 @@ return (
         )}
 
         {/* Right Column (7 Cols): Responsive TanStack Checkout Form */}
-        <div className="lg:col-span-7 bg-white dark:bg-stone-900 rounded-2xl border border-stone-200/90 dark:border-stone-800 p-4 sm:p-5 shadow-xs">
+        <div
+          id="order-form"
+          className="lg:col-span-7 bg-white dark:bg-stone-900 rounded-2xl border border-stone-200/90 dark:border-stone-800 p-4 sm:p-5 shadow-xs scroll-mt-3 sm:scroll-mt-20"
+        >
           <div className="flex items-center justify-between mb-4 pb-3 border-b border-stone-200 dark:border-stone-800">
             <div>
               <h3 className="font-bold text-lg sm:text-xl text-stone-900 dark:text-stone-100">
