@@ -196,10 +196,10 @@ function OrderEditNoteItem({ note, onSave, onCancel, isUpdating }: OrderEditNote
 
   return (
     <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs space-y-2.5">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <span className="font-semibold text-amber-900 dark:text-amber-200 flex items-center gap-1.5 text-xs">
-          <Edit className="h-3.5 w-3.5 text-amber-600" />
-          Editing Note ({note.author})
+          <Edit className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+          <span className="truncate">Editing Note ({note.author})</span>
         </span>
         <Select
           value={type}
@@ -207,7 +207,7 @@ function OrderEditNoteItem({ note, onSave, onCancel, isUpdating }: OrderEditNote
             if (val) setType(val as OrderNoteType);
           }}
         >
-          <SelectTrigger className="h-7 text-[11px] font-medium bg-background min-w-[150px]">
+          <SelectTrigger className="h-8 sm:h-7 text-[11px] font-medium bg-background w-full sm:w-auto sm:min-w-[150px]">
             <SelectValue />
           </SelectTrigger>
           <SelectContent className="z-[70]">
@@ -278,9 +278,9 @@ function OrderNewNoteComposer({ onAddNote, pendingNoteRef }: OrderNewNoteCompose
 
   return (
     <div className="space-y-2.5 pt-3 border-t">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-          <MessageSquare className="h-3.5 w-3.5 text-amber-600" />
+          <MessageSquare className="h-3.5 w-3.5 text-amber-600 shrink-0" />
           Add New Note
         </Label>
         <Select
@@ -289,7 +289,7 @@ function OrderNewNoteComposer({ onAddNote, pendingNoteRef }: OrderNewNoteCompose
             if (val) setNoteType(val as OrderNoteType);
           }}
         >
-          <SelectTrigger id="order_form_new_note_type" className="h-7 text-[11px] font-medium bg-background min-w-[150px]">
+          <SelectTrigger id="order_form_new_note_type" className="h-8 sm:h-7 text-[11px] font-medium bg-background w-full sm:w-auto sm:min-w-[150px]">
             <SelectValue />
           </SelectTrigger>
           <SelectContent className="z-[70]">
@@ -320,7 +320,7 @@ function OrderNewNoteComposer({ onAddNote, pendingNoteRef }: OrderNewNoteCompose
         rows={2}
         className="text-xs bg-background"
       />
-      <div className="flex items-center justify-between gap-2 pt-0.5">
+      <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2 pt-0.5">
         <p className="text-[10px] text-muted-foreground">
           {noteType === "internal"
             ? "Internal notes visible to staff only."
@@ -338,7 +338,7 @@ function OrderNewNoteComposer({ onAddNote, pendingNoteRef }: OrderNewNoteCompose
           size="sm"
           onClick={handleAdd}
           disabled={!noteText.trim()}
-          className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-7 px-2.5 cursor-pointer shadow-xs disabled:opacity-50"
+          className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8 sm:h-7 px-3 sm:px-2.5 w-full sm:w-auto cursor-pointer shadow-xs disabled:opacity-50 shrink-0"
         >
           <Plus className="h-3 w-3 mr-1" />
           Add Note
@@ -1358,19 +1358,20 @@ export function OrderFormDialog({
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent
           id={mode === "edit" ? "dialog-content-edit-order" : "dialog-content-create-order"}
-          className="w-[96vw] sm:w-[94vw] md:w-[92vw] lg:w-[90vw] xl:w-[86vw] max-w-7xl h-[96vh] max-h-[96vh] overflow-y-auto overflow-x-hidden p-4 sm:p-6 lg:p-8"
+          className="w-[96vw] sm:w-[94vw] md:w-[92vw] lg:w-[90vw] xl:w-[86vw] max-w-7xl h-[96vh] max-h-[96vh] p-0 gap-0 overflow-hidden flex flex-col"
+          mobileClassName="h-[92dvh] max-h-[92dvh] p-0"
         >
-          <DialogHeader className="border-b pb-3">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-              <DialogTitle className="flex items-center gap-2 text-lg sm:text-xl">
+          <DialogHeader className="px-4 pt-3 pb-3 sm:px-6 sm:pt-5 sm:pb-3.5 lg:px-8 border-b shrink-0 bg-card text-left">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pr-8 sm:pr-10">
+              <DialogTitle className="flex items-center gap-2 text-base sm:text-xl">
                 {mode === "edit" ? (
                   <>
-                    <Edit className="h-5 w-5 text-amber-600" />
-                    <span>Edit Order {order?.id}</span>
+                    <Edit className="h-4 w-4 sm:h-5 sm:w-5 text-amber-600 shrink-0" />
+                    <span className="truncate">Edit Order {order?.id}</span>
                   </>
                 ) : (
                   <>
-                    <Plus className="h-5 w-5 text-amber-600" />
+                    <Plus className="h-4 w-4 sm:h-5 sm:w-5 text-amber-600 shrink-0" />
                     <span>Create Manual Order</span>
                   </>
                 )}
@@ -1381,10 +1382,10 @@ export function OrderFormDialog({
                     ? new Date(currentOrderDate)
                     : (order?.date ? new Date(order.date) : new Date());
                   return (
-                    <div className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-muted/60 border text-xs sm:text-sm text-muted-foreground font-medium w-fit">
-                      <Calendar className="h-4 w-4 text-amber-600 shrink-0" />
+                    <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-muted/60 border text-[11px] sm:text-sm text-muted-foreground font-medium w-fit max-w-full">
+                      <Calendar className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-amber-600 shrink-0" />
                       <span className="text-muted-foreground">{mode === "edit" ? "Order Placed:" : "Order Date:"}</span>
-                      <span className="text-foreground font-semibold">
+                      <span className="text-foreground font-semibold truncate">
                         {formatDateTime(displayDate)}
                       </span>
                     </div>
@@ -1392,7 +1393,7 @@ export function OrderFormDialog({
                 }}
               </form.Subscribe>
             </div>
-            <DialogDescription>
+            <DialogDescription className="text-xs sm:text-sm">
               {mode === "edit"
                 ? "Update customer contact info, shipping destination, payment, status, and purchased product quantities."
                 : "Create a new order for phone, WhatsApp, or walk-in depot purchases."}
@@ -1405,11 +1406,11 @@ export function OrderFormDialog({
               e.stopPropagation();
               form.handleSubmit();
             }}
-            className="space-y-6 py-2"
+            className="flex-1 min-h-0 flex flex-col overflow-hidden"
           >
-            <div className="space-y-6">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-6 lg:px-8 py-4 sm:py-5 space-y-4 sm:space-y-6">
               {/* 1. CUSTOMER INFORMATION & DELIVERY ADDRESS (Combined Section) */}
-              <div className="p-4 sm:p-5 rounded-xl bg-card border shadow-xs space-y-4">
+              <div className="p-3.5 sm:p-5 rounded-xl bg-card border shadow-xs space-y-4">
                 <div className="flex items-center justify-between border-b pb-2.5">
                   <div className="flex items-center gap-2">
                     <div className="p-1.5 rounded-lg bg-amber-500/10 text-amber-600">
@@ -1435,30 +1436,30 @@ export function OrderFormDialog({
 
                     return (
                       <div className="p-3 bg-muted/40 rounded-lg border border-dashed border-border/80 space-y-2">
-                        <div className="flex items-center justify-between">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 sm:gap-2">
                           <Label htmlFor="order_form_reference_id" className="text-xs font-medium flex items-center gap-1.5 text-foreground">
-                            <Link2 className="h-3.5 w-3.5 text-amber-600" />
-                            Web / WhatsApp Reference ID (ওয়েব সেশন রেফারেন্স)
+                            <Link2 className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                            <span>Web / WhatsApp Reference ID (ওয়েব সেশন রেফারেন্স)</span>
                           </Label>
                           {matchedInquiry ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-500/10 text-emerald-600 border border-emerald-300">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-500/10 text-emerald-600 border border-emerald-300 w-fit shrink-0">
                               <Check className="h-2.5 w-2.5" />
                               Linked: #{matchedInquiry.refCode}
                             </span>
                           ) : (
-                            <span className="text-[11px] text-muted-foreground">
+                            <span className="text-[11px] text-muted-foreground leading-snug">
                               Links customer&apos;s website visit, ad click &amp; Meta ad cookies (_fbp/_fbc)
                             </span>
                           )}
                         </div>
 
-                        <div className="flex gap-2">
+                        <div className="flex items-center gap-2">
                           <Input
                             id="order_form_reference_id"
-                            placeholder="e.g. #W-7391 or paste customer WhatsApp message"
+                            placeholder="e.g. #W-7391 or paste WhatsApp msg"
                             value={refCodeInput}
                             onChange={(e) => setRefCodeInput(e.target.value)}
-                            className="h-8 text-xs font-mono bg-background"
+                            className="h-8 text-xs font-mono bg-background min-w-0 flex-1"
                             onKeyDown={(e) => {
                               if (e.key === "Enter") {
                                 e.preventDefault();
@@ -1892,7 +1893,7 @@ export function OrderFormDialog({
                             onBlur={field.handleBlur}
                             placeholder="e.g. 1205"
                             maxLength={4}
-                            className="h-9 text-xs bg-background"
+                            className="h-9 text-xs bg-background min-w-0 flex-1"
                           />
                           <Button
                             type="button"
@@ -2127,7 +2128,7 @@ export function OrderFormDialog({
               </div>
 
               {/* ORDER STATUS & CHANNEL SECTION (BELOW CUSTOMER & DESTINATION DETAILS) */}
-              <div className="p-4 sm:p-5 rounded-xl bg-card border shadow-xs space-y-4">
+              <div className="p-3.5 sm:p-5 rounded-xl bg-card border shadow-xs space-y-4">
                 <div className="flex items-center gap-2 border-b pb-2.5">
                   <div className="p-1.5 rounded-lg bg-amber-500/10 text-amber-600">
                     <RefreshCw className="h-4 w-4" />
@@ -2604,7 +2605,7 @@ export function OrderFormDialog({
               </div>
 
               {/* 2. ORDER ITEMS SECTION (FULL WIDTH) */}
-              <div className="p-4 sm:p-5 rounded-xl bg-card border shadow-xs space-y-4">
+              <div className="p-3.5 sm:p-5 rounded-xl bg-card border shadow-xs space-y-4">
                 <form.Subscribe selector={(state) => state.values.items}>
                   {(items) => {
                     const itemsSubtotal = items.reduce((sum, it) => sum + it.line_total, 0);
@@ -2612,12 +2613,12 @@ export function OrderFormDialog({
                     return (
                       <>
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-3">
-                          <div className="flex items-center gap-2">
-                            <div className="p-1.5 rounded-lg bg-amber-500/10 text-amber-600">
+                          <div className="flex items-start sm:items-center gap-2 min-w-0">
+                            <div className="p-1.5 rounded-lg bg-amber-500/10 text-amber-600 shrink-0">
                               <PackageCheck className="h-4 w-4" />
                             </div>
-                            <div>
-                              <div className="flex items-center gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
                                 <h3 className="text-sm font-semibold text-foreground">Purchased Order Items</h3>
                                 <Badge variant="secondary" className="font-mono text-xs font-semibold px-2 py-0">
                                   {items.length} item{items.length !== 1 ? "s" : ""}
@@ -2636,8 +2637,8 @@ export function OrderFormDialog({
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-3">
-                            <div className="text-xs text-muted-foreground hidden sm:block">
+                          <div className="flex items-center justify-between sm:justify-end gap-3 w-full sm:w-auto shrink-0">
+                            <div className="text-xs text-muted-foreground">
                               Items Subtotal:{" "}
                               <span className="font-mono font-bold text-foreground">
                                 ৳ {itemsSubtotal.toLocaleString()}
@@ -2648,7 +2649,7 @@ export function OrderFormDialog({
                               type="button"
                               size="sm"
                               onClick={handleOpenProductModal}
-                              className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8 cursor-pointer shadow-xs"
+                              className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-8 cursor-pointer shadow-xs shrink-0"
                             >
                               <Plus className="h-3.5 w-3.5 mr-1" />
                               Browse & Add Products
@@ -2686,7 +2687,165 @@ export function OrderFormDialog({
                           </div>
                         ) : (
                           <div className="space-y-3">
-                            <div className="overflow-x-auto rounded-lg border">
+                            {/* Mobile Item Cards (< md) */}
+                            <div className="md:hidden space-y-2.5">
+                              {items.map((item) => {
+                                const catalogProd = availableCatalogProducts.find(
+                                  (p) => p.sku === item.sku || p.variant_id === item.variant_id
+                                );
+                                const imgUrl = catalogProd?.image;
+
+                                return (
+                                  <div
+                                    key={item.id}
+                                    className="rounded-lg border bg-background p-3 space-y-2.5 shadow-2xs"
+                                  >
+                                    <div className="flex items-start justify-between gap-2">
+                                      <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                                        {imgUrl ? (
+                                          <img
+                                            src={imgUrl}
+                                            alt={item.product_name}
+                                            className="h-10 w-10 rounded-md object-cover border shrink-0 bg-muted"
+                                          />
+                                        ) : (
+                                          <div className="h-10 w-10 rounded-md border flex items-center justify-center bg-muted/60 shrink-0 text-muted-foreground">
+                                            <PackageCheck className="h-4 w-4" />
+                                          </div>
+                                        )}
+                                        <div className="min-w-0 flex-1">
+                                          <p className="font-semibold text-foreground text-xs leading-snug break-words">
+                                            {item.product_name}
+                                          </p>
+                                          <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                                            {item.variant_name && (
+                                              <Badge
+                                                variant="outline"
+                                                className="text-[11px] py-0 px-1.5 h-5 border-amber-600/30 text-amber-700 dark:text-amber-400 font-medium"
+                                              >
+                                                {item.variant_name}
+                                              </Badge>
+                                            )}
+                                            <span className="text-[10px] font-mono text-muted-foreground break-all">
+                                              SKU: {item.sku}
+                                            </span>
+                                          </div>
+                                        </div>
+                                      </div>
+
+                                      <Button
+                                        id={`btn-item-remove-mobile-${item.sku}`}
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon-xs"
+                                        className="h-8 w-8 text-destructive hover:bg-destructive/10 cursor-pointer shrink-0"
+                                        onClick={() => handleRemoveItem(item.id)}
+                                        title="Remove item"
+                                      >
+                                        <Trash2 className="h-4 w-4" />
+                                      </Button>
+                                    </div>
+
+                                    <div className="grid grid-cols-2 gap-2 pt-2 border-t border-border/60">
+                                      <div className="space-y-1">
+                                        <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground block">
+                                          Package
+                                        </span>
+                                        <Select
+                                          value={item.package_type || detectItemPackageType(item.variant_name)}
+                                          onValueChange={(val) => {
+                                            if (val) handleUpdateItemPackageType(item.id, val);
+                                          }}
+                                        >
+                                          <SelectTrigger
+                                            id={`select-item-package-type-mobile-${item.id}`}
+                                            className="h-8 w-full text-xs bg-card font-medium"
+                                            title="Package Type"
+                                          >
+                                            <SelectValue />
+                                          </SelectTrigger>
+                                          <SelectContent className="z-[70]">
+                                            {PACKAGE_TYPES.map((pt) => (
+                                              <SelectItem key={pt} value={pt}>
+                                                {pt}
+                                              </SelectItem>
+                                            ))}
+                                          </SelectContent>
+                                        </Select>
+                                      </div>
+
+                                      <div className="space-y-1">
+                                        <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground block">
+                                          Unit Price (BDT)
+                                        </span>
+                                        <div className="relative">
+                                          <span className="absolute left-2.5 top-2 text-xs text-muted-foreground font-mono">
+                                            ৳
+                                          </span>
+                                          <Input
+                                            type="number"
+                                            min="0"
+                                            value={item.unit_price}
+                                            onChange={(e) =>
+                                              handleUpdateItemPrice(item.id, Number(e.target.value) || 0)
+                                            }
+                                            className="h-8 w-full pl-6 text-xs font-mono font-medium bg-card"
+                                            title="Editable unit price"
+                                          />
+                                        </div>
+                                      </div>
+                                    </div>
+
+                                    <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-border/50">
+                                      <div className="flex items-center gap-1.5">
+                                        <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mr-1">
+                                          Qty
+                                        </span>
+                                        <Button
+                                          id={`btn-item-qty-minus-mobile-${item.sku}`}
+                                          type="button"
+                                          variant="outline"
+                                          size="icon-xs"
+                                          className="h-8 w-8 cursor-pointer"
+                                          onClick={() => handleUpdateItemQty(item.id, item.quantity - 1)}
+                                          disabled={item.quantity <= 1}
+                                        >
+                                          <Minus className="h-3.5 w-3.5" />
+                                        </Button>
+                                        <span
+                                          id={`item-qty-val-mobile-${item.sku}`}
+                                          className="w-8 text-center font-bold font-mono text-sm tabular-nums"
+                                        >
+                                          {item.quantity}
+                                        </span>
+                                        <Button
+                                          id={`btn-item-qty-plus-mobile-${item.sku}`}
+                                          type="button"
+                                          variant="outline"
+                                          size="icon-xs"
+                                          className="h-8 w-8 cursor-pointer"
+                                          onClick={() => handleUpdateItemQty(item.id, item.quantity + 1)}
+                                        >
+                                          <Plus className="h-3.5 w-3.5" />
+                                        </Button>
+                                      </div>
+
+                                      <div className="text-right">
+                                        <span className="text-[10px] text-muted-foreground block leading-none">
+                                          Line Total
+                                        </span>
+                                        <span className="font-mono font-bold text-foreground text-sm tabular-nums">
+                                          ৳ {item.line_total.toLocaleString()}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+
+                            {/* Desktop Item Table (>= md) */}
+                            <div className="hidden md:block overflow-x-auto rounded-lg border">
                               <table className="w-full text-left text-sm">
                                 <thead className="bg-muted/60 text-muted-foreground uppercase text-xs font-semibold tracking-wider border-b">
                                   <tr>
@@ -2851,11 +3010,11 @@ export function OrderFormDialog({
               </div>
 
               {/* 3. 2-COLUMN GRID BELOW ORDER ITEMS */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6 items-start">
                 {/* LEFT COLUMN: Delivery Related Fields & Order Notes */}
-                <div className="space-y-6 min-w-0">
+                <div className="space-y-4 sm:space-y-6 min-w-0">
                   {/* 3A. Delivery Related Fields Card */}
-                  <div className="p-4 sm:p-5 rounded-xl bg-card border shadow-xs space-y-4">
+                  <div className="p-3.5 sm:p-5 rounded-xl bg-card border shadow-xs space-y-4">
                     <div className="flex items-center gap-2 border-b pb-2.5">
                       <div className="p-1.5 rounded-lg bg-amber-500/10 text-amber-600">
                         <Truck className="h-4 w-4" />
@@ -2922,7 +3081,7 @@ export function OrderFormDialog({
 
                                 return (
                                   <FormFieldItem>
-                                    <div className="flex items-center justify-between">
+                                    <div className="flex flex-wrap items-center justify-between gap-1.5">
                                       <FormFieldLabel
                                         htmlFor="order_form_courier_name"
                                         required={isFieldRequiredForStatus("courier_name", status)}
@@ -3054,8 +3213,8 @@ export function OrderFormDialog({
                   </div>
 
                   {/* 3B. Order Notes Card: Previous Notes & Add New Note Option */}
-                  <div className="p-4 sm:p-5 rounded-xl bg-card border shadow-xs space-y-4">
-                    <div className="flex items-center justify-between border-b pb-2.5">
+                  <div className="p-3.5 sm:p-5 rounded-xl bg-card border shadow-xs space-y-4">
+                    <div className="flex items-center justify-between gap-2 border-b pb-2.5">
                       <div className="flex items-center gap-2">
                         <div className="p-1.5 rounded-lg bg-amber-500/10 text-amber-600">
                           <MessageSquare className="h-4 w-4" />
@@ -3105,11 +3264,11 @@ export function OrderFormDialog({
                                 key={n.id}
                                 className="group p-2.5 rounded-lg bg-card border text-xs space-y-1.5 hover:border-muted-foreground/30 transition-colors"
                               >
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="font-semibold text-foreground flex items-center gap-1.5">
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+                                  <span className="font-semibold text-foreground flex items-center gap-1.5 min-w-0 truncate">
                                     {n.author}
                                   </span>
-                                  <div className="flex items-center gap-1.5 shrink-0">
+                                  <div className="flex items-center flex-wrap gap-1.5 shrink-0">
                                     {n.type === "delivery" || n.type === "delivery_note" ? (
                                       <Badge variant="outline" className="text-[9px] px-1.5 py-0 border-indigo-400 text-indigo-700 bg-indigo-50 dark:bg-indigo-950/40 dark:text-indigo-300">
                                         Delivery
@@ -3177,9 +3336,9 @@ export function OrderFormDialog({
                 </div>
 
                 {/* RIGHT COLUMN: Financial Related Fields & Final Calculation */}
-                <div className="space-y-6 min-w-0">
+                <div className="space-y-4 sm:space-y-6 min-w-0">
                   {/* 3C. Financial Related Fields Card */}
-                  <div className="p-4 sm:p-5 rounded-xl bg-card border shadow-xs space-y-4">
+                  <div className="p-3.5 sm:p-5 rounded-xl bg-card border shadow-xs space-y-4">
                     <div className="flex items-center gap-2 border-b pb-2.5">
                       <div className="p-1.5 rounded-lg bg-amber-500/10 text-amber-600">
                         <CreditCard className="h-4 w-4" />
@@ -3434,7 +3593,7 @@ export function OrderFormDialog({
                           const due = Math.max(0, grandTotal - currentAdv);
                           return (
                             <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-3">
-                              <div className="flex items-center justify-between">
+                              <div className="flex flex-wrap items-center justify-between gap-1.5">
                                 <FormFieldLabel htmlFor="order_form_advance_paid" className="text-amber-800 dark:text-amber-300 font-semibold flex items-center gap-1.5 normal-case tracking-normal">
                                   <CreditCard className="h-4 w-4 text-amber-600" />
                                   {payment === "paid" ? "Advance Paid (100% Prepaid)" : "Advance Paid (Pre-Delivery Collection)"}
@@ -3571,7 +3730,7 @@ export function OrderFormDialog({
 
                         return (
                           <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-3">
-                            <div className="flex items-center justify-between">
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
                               <FormFieldLabel className="text-emerald-800 dark:text-emerald-300 font-semibold flex items-center gap-1.5 normal-case tracking-normal">
                                 <CreditCard className="h-4 w-4 text-emerald-600" />
                                 Post-Delivery Payment Settlement
@@ -3658,7 +3817,7 @@ export function OrderFormDialog({
                               </form.Field>
                             </div>
 
-                            <div className="grid grid-cols-3 gap-2 pt-1 text-xs">
+                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1 text-xs">
                               <div className="p-2 rounded-lg bg-background/90 border space-y-0.5">
                                 <span className="text-[10px] text-muted-foreground uppercase font-bold tracking-wider">
                                   Advance
@@ -3675,7 +3834,7 @@ export function OrderFormDialog({
                                   ৳ {codCollected.toLocaleString()}
                                 </p>
                               </div>
-                              <div className="p-2 rounded-lg bg-background/90 border border-rose-500/20 space-y-0.5">
+                              <div className="col-span-2 sm:col-span-1 p-2 rounded-lg bg-background/90 border border-rose-500/20 space-y-0.5">
                                 <span className="text-[10px] text-muted-foreground uppercase font-bold tracking-wider">
                                   Due Balance
                                 </span>
@@ -3691,7 +3850,7 @@ export function OrderFormDialog({
                   </div>
 
                   {/* 3D. Final Calculation Summary Card */}
-                  <div className="p-4 sm:p-5 rounded-xl bg-card border shadow-xs space-y-3">
+                  <div className="p-3.5 sm:p-5 rounded-xl bg-card border shadow-xs space-y-3">
                     <div className="flex items-center justify-between border-b pb-2.5">
                       <div className="flex items-center gap-2">
                         <div className="p-1.5 rounded-lg bg-amber-500/10 text-amber-600">
@@ -3790,7 +3949,7 @@ export function OrderFormDialog({
               </div>
             </div>
 
-            <DialogFooter className="pt-4 border-t sticky bottom-0 bg-popover/95 backdrop-blur-xs z-20 -mx-4 sm:-mx-6 lg:-mx-8 px-4 sm:px-6 lg:px-8 pb-4 sm:pb-5 mt-6 flex items-center justify-between sm:justify-between">
+            <DialogFooter className="shrink-0 border-t bg-popover/95 backdrop-blur-xs px-4 sm:px-6 lg:px-8 py-3 sm:py-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-4 flex flex-row items-center justify-between sm:justify-between gap-2">
               <form.Subscribe selector={footerPayableSelector}>
                 {({ items, shipping_total, discount_total }) => {
                   const subtotal = items.reduce((sum, it) => sum + it.line_total, 0);
@@ -3798,9 +3957,11 @@ export function OrderFormDialog({
                   const discount = Number(discount_total) || 0;
                   const grandTotal = Math.max(0, subtotal - discount + shipping);
                   return (
-                    <div className="text-left hidden sm:block">
-                      <span className="text-[11px] text-muted-foreground block">Net Payable</span>
-                      <span className="font-mono font-bold text-sm sm:text-base text-amber-600 dark:text-amber-400">
+                    <div className="text-left min-w-0">
+                      <span className="text-[10px] sm:text-[11px] text-muted-foreground block leading-tight">
+                        Net Payable
+                      </span>
+                      <span className="font-mono font-bold text-sm sm:text-base text-amber-600 dark:text-amber-400 tabular-nums">
                         ৳ {grandTotal.toLocaleString()}
                       </span>
                     </div>
@@ -3808,12 +3969,12 @@ export function OrderFormDialog({
                 }}
               </form.Subscribe>
 
-              <div className="flex items-center gap-2 ml-auto">
+              <div className="flex items-center gap-2 ml-auto shrink-0">
                 <Button
                   type="button"
                   variant="outline"
                   onClick={() => onOpenChange(false)}
-                  className="cursor-pointer"
+                  className="h-9 px-3 sm:px-4 text-xs sm:text-sm cursor-pointer"
                 >
                   Cancel
                 </Button>
@@ -3821,7 +3982,7 @@ export function OrderFormDialog({
                   id="btn-submit-order-form"
                   type="submit"
                   disabled={isSubmitting}
-                  className="bg-amber-600 hover:bg-amber-700 text-white cursor-pointer"
+                  className="h-9 px-3.5 sm:px-4 text-xs sm:text-sm bg-amber-600 hover:bg-amber-700 text-white cursor-pointer"
                 >
                   {isSubmitting
                     ? (mode === "edit" ? "Saving..." : "Placing Order...")

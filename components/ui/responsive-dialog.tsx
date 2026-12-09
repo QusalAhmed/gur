@@ -173,10 +173,12 @@ export function ResponsiveDialogClose(
   return isMobile ? <SheetClose {...props} /> : <DialogClose {...props} />;
 }
 
-function extractZIndexClass(className?: string): string | undefined {
+export function extractZIndexClass(className?: string): string | undefined {
   if (!className) return undefined;
-  const matches = className.match(/\bz-(?:\[[^\]]+\]|\d+)\b/g);
-  return matches?.[matches.length - 1];
+  const matches = className
+    .split(/\s+/)
+    .filter((cls) => /^!?z-(?:\[[^\]]+\]|\d+)$/.test(cls));
+  return matches[matches.length - 1];
 }
 
 function extractPaddingClasses(className?: string): string {
