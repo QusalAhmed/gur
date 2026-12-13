@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "motion/react";
 import { toast } from "sonner";
@@ -297,11 +297,11 @@ const paymentStyles: Record<string, string> = {
   refunded: "bg-gray-100 text-gray-700 border border-gray-200 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-700",
 };
 
-/** Wait 1 second (1000ms) after user stops typing before querying the database for orders */
-const SEARCH_DEBOUNCE_MS = 1000;
+/** Short 250ms debounce after typing stops before querying indexed order search */
+const SEARCH_DEBOUNCE_MS = 250;
 
 export function OrdersClient() {
-  const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
   const statusParam = searchParams?.get("status") ?? null;
   const queryClient = useQueryClient();
@@ -392,8 +392,10 @@ export function OrdersClient() {
 
   // Track if search query change was initiated by direct user keyboard input
   const isUserTypingRef = React.useRef(false);
+  // Prevent live search bar typing from triggering auto-open getOrderAction lookups
+  const skipAutoOpenSearchRef = React.useRef<string | null>(null);
 
-  // Helper to sync state changes to URL query parameters
+  // Helper to sync state changes to URL query parameters without triggering an RSC roundtrip
   const updateUrl = React.useCallback(
     (updates: {
       page?: number;
@@ -407,7 +409,9 @@ export function OrdersClient() {
       from?: string | null;
       to?: string | null;
     }) => {
-      const params = new URLSearchParams(searchParams?.toString() || "");
+      const currentSearch =
+        typeof window !== "undefined" ? window.location.search : searchParams?.toString() || "";
+      const params = new URLSearchParams(currentSearch);
 
       const newPage = updates.page !== undefined ? updates.page : page;
       if (newPage > 1) params.set("page", String(newPage));
@@ -454,17 +458,18 @@ export function OrdersClient() {
         else params.delete("to");
       }
 
+      const basePath =
+        (typeof window !== "undefined" ? window.location.pathname : pathname) || "/admin/orders";
       const queryString = params.toString();
-      const targetUrl = `/admin/orders${queryString ? `?${queryString}` : ""}`;
-      const currentQuery = searchParams.toString();
-      const currentUrl = `/admin/orders${currentQuery ? `?${currentQuery}` : ""}`;
+      const targetUrl = `${basePath}${queryString ? `?${queryString}` : ""}`;
+      const currentQuery = currentSearch.replace(/^\?/, "");
+      const currentUrl = `${basePath}${currentQuery ? `?${currentQuery}` : ""}`;
 
-      // Prevent redundant history entries and infinite redirection cycles
-      if (targetUrl !== currentUrl) {
-        router.replace(targetUrl, { scroll: false });
+      if (targetUrl !== currentUrl && typeof window !== "undefined") {
+        window.history.replaceState(null, "", targetUrl);
       }
     },
-    [searchParams, page, pageSize, selectedTab, channelFilter, paymentFilter, debouncedSearch, sorting, router]
+    [searchParams, pathname, page, pageSize, selectedTab, channelFilter, paymentFilter, debouncedSearch, sorting]
   );
 
   const searchTimerRef = React.useRef<NodeJS.Timeout | null>(null);
@@ -478,6 +483,7 @@ export function OrdersClient() {
       }
       isUserTypingRef.current = false;
       const trimmed = queryToCommit.trim();
+      skipAutoOpenSearchRef.current = trimmed || null;
       setDebouncedSearch(trimmed);
       setPage(1);
       updateUrl({ search: trimmed, page: 1 });
@@ -597,8 +603,10 @@ export function OrdersClient() {
   const totalRevenue = ordersResult?.totalRevenue ?? 0;
   const filteredOrders = orders;
 
-  // Intelligent Background Prefetching (0ms perceived latency for Next/Prev page)
+  // Intelligent Background Prefetching (0ms perceived latency for Next/Prev page when browsing)
   React.useEffect(() => {
+    if (debouncedSearch) return;
+
     if (ordersResult?.hasMore || page < pageCount) {
       queryClient.prefetchQuery({
         queryKey: [
@@ -1334,9 +1342,16 @@ export function OrdersClient() {
   const autoOpenedOrderRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
-    const orderParam = (searchParams.get("order") || searchParams.get("search"))?.trim();
+    const explicitOrderParam = searchParams.get("order")?.trim();
+    const searchDeepLinkParam = searchParams.get("search")?.trim();
+    const orderParam = explicitOrderParam || searchDeepLinkParam;
     if (!orderParam) {
       autoOpenedOrderRef.current = null;
+      return;
+    }
+
+    // Do not auto-open drawer or fire extra getOrderAction calls when user is typing in live search
+    if (!explicitOrderParam && skipAutoOpenSearchRef.current === orderParam) {
       return;
     }
 
@@ -1356,8 +1371,8 @@ export function OrdersClient() {
       return;
     }
 
-    // 2. If not found in current slice and not loading, fetch directly via Server Action
-    if (!isOrdersLoading) {
+    // 2. If not found in current slice and not fetching, fetch directly via Server Action
+    if (!isOrdersLoading && !isOrdersFetching) {
       getOrderAction(orderParam).then((fetchedOrder) => {
         if (fetchedOrder) {
           autoOpenedOrderRef.current = orderParam;
@@ -1366,7 +1381,7 @@ export function OrdersClient() {
         }
       });
     }
-  }, [searchParams, orders, isOrdersLoading]);
+  }, [searchParams, orders, isOrdersLoading, isOrdersFetching]);
 
   // Listen for instant in-page open requests from notifications popover
   React.useEffect(() => {

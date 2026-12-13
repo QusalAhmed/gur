@@ -39,19 +39,21 @@ export async function searchGlobalAction(query: string): Promise<QuickSearchResu
     const canViewOrdersAndCustomers = session.role !== "editor";
 
     // 1. Search orders (by order_number or customer_phone or customer_name)
+    const cleanOrderQuery = q.replace(/^#+/, "").trim() || q;
     const normalizedPhone = normalizeBDPhone(q);
     let ordersQuery = null;
     if (canViewOrdersAndCustomers) {
       let oq = supabase
         .from("orders")
         .select("id, order_number, customer_name, customer_phone, grand_total, status")
+        .order("placed_at", { ascending: false })
         .limit(5);
 
       if (normalizedPhone) {
-        oq = oq.or(`customer_phone.eq.${normalizedPhone},order_number.ilike.%${q}%`);
+        oq = oq.or(`customer_phone.eq.${normalizedPhone},order_number.ilike.%${cleanOrderQuery}%`);
       } else {
         oq = oq.or(
-          `order_number.ilike.%${q}%,customer_name.ilike.%${q}%,customer_phone.ilike.%${q}%`
+          `order_number.ilike.%${cleanOrderQuery}%,customer_name.ilike.%${q}%,customer_phone.ilike.%${q}%`
         );
       }
       ordersQuery = oq;

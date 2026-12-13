@@ -45,95 +45,91 @@ export async function getStaffSession(): Promise<StaffSession | null> {
     try {
       const adminClient = getSupabaseAdmin();
 
-    // 1. Check Supabase Auth session via SSR cookies
-    const supabase = await createClient();
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser();
+      // 1. Check HMAC-signed admin session cookie first (fast local verification; avoids extra GoTrue RTT)
+      const cookieStore = await cookies();
+      const token = cookieStore.get(ADMIN_COOKIE_NAME)?.value;
+      if (token) {
+        const adminUser = await verifySessionToken(token);
+        if (adminUser) {
+          if (adminUser.id === "admin-root") {
+            const envAdminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+            if (
+              envAdminEmail &&
+              adminUser.email.trim().toLowerCase() === envAdminEmail &&
+              adminUser.role === "owner"
+            ) {
+              return {
+                user: {
+                  id: adminUser.id,
+                  email: adminUser.email,
+                  name: adminUser.name,
+                  avatarUrl: adminUser.avatarUrl,
+                },
+                role: "owner",
+              };
+            }
+          } else if (UUID_REGEX.test(adminUser.id)) {
+            const { data: staffMember } = await adminClient
+              .from("staff_members")
+              .select("role")
+              .eq("user_id", adminUser.id)
+              .maybeSingle();
 
-    if (!authError && user) {
-      const { data: staffMember } = await adminClient
-        .from("staff_members")
-        .select("role")
-        .eq("user_id", user.id)
-        .maybeSingle();
-
-      if (staffMember?.role && isValidAdminRole(staffMember.role)) {
-        const { data: profile } = await adminClient
-          .from("profiles")
-          .select("full_name, avatar_path")
-          .eq("id", user.id)
-          .maybeSingle();
-
-        const name =
-          profile?.full_name ||
-          user.user_metadata?.full_name ||
-          user.user_metadata?.name ||
-          user.email?.split("@")[0] ||
-          "Staff";
-
-        return {
-          user: {
-            id: user.id,
-            email: user.email || "",
-            name,
-            avatarUrl: profile?.avatar_path || user.user_metadata?.avatar_url,
-          },
-          role: staffMember.role,
-        };
-      }
-    }
-
-    // 2. Signed session token (env root owner or persisted staff token)
-    const cookieStore = await cookies();
-    const token = cookieStore.get(ADMIN_COOKIE_NAME)?.value;
-    if (token) {
-      const adminUser = await verifySessionToken(token);
-      if (adminUser) {
-        if (adminUser.id === "admin-root") {
-          const envAdminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
-          if (
-            !envAdminEmail ||
-            adminUser.email.trim().toLowerCase() !== envAdminEmail ||
-            adminUser.role !== "owner"
-          ) {
-            return null;
+            if (staffMember?.role && isValidAdminRole(staffMember.role)) {
+              return {
+                user: {
+                  id: adminUser.id,
+                  email: adminUser.email,
+                  name: adminUser.name,
+                  avatarUrl: adminUser.avatarUrl,
+                },
+                role: staffMember.role,
+              };
+            }
           }
-          return {
-            user: {
-              id: adminUser.id,
-              email: adminUser.email,
-              name: adminUser.name,
-              avatarUrl: adminUser.avatarUrl,
-            },
-            role: "owner",
-          };
         }
+      }
 
-        if (UUID_REGEX.test(adminUser.id)) {
-          const { data: staffMember } = await adminClient
+      // 2. Fallback: Check Supabase Auth session via SSR cookies
+      const supabase = await createClient();
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
+
+      if (!authError && user) {
+        const [{ data: staffMember }, { data: profile }] = await Promise.all([
+          adminClient
             .from("staff_members")
             .select("role")
-            .eq("user_id", adminUser.id)
-            .maybeSingle();
+            .eq("user_id", user.id)
+            .maybeSingle(),
+          adminClient
+            .from("profiles")
+            .select("full_name, avatar_path")
+            .eq("id", user.id)
+            .maybeSingle(),
+        ]);
 
-          if (!staffMember?.role || !isValidAdminRole(staffMember.role)) {
-            return null;
-          }
+        if (staffMember?.role && isValidAdminRole(staffMember.role)) {
+          const name =
+            profile?.full_name ||
+            user.user_metadata?.full_name ||
+            user.user_metadata?.name ||
+            user.email?.split("@")[0] ||
+            "Staff";
 
           return {
             user: {
-              id: adminUser.id,
-              email: adminUser.email,
-              name: adminUser.name,
-              avatarUrl: adminUser.avatarUrl,
+              id: user.id,
+              email: user.email || "",
+              name,
+              avatarUrl: profile?.avatar_path || user.user_metadata?.avatar_url,
             },
             role: staffMember.role,
           };
         }
       }
-    }
 
       return null;
     } catch (err: unknown) {

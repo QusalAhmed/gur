@@ -155,12 +155,10 @@ async function enrichOrderItemsWithCombos(client: any, rawOrders: any[]) {
   for (const o of rawOrders) {
     if (!o || !Array.isArray(o.order_items)) continue;
     for (const it of o.order_items) {
-      if (
-        it.variant_id &&
-        (!it.is_combo ||
-          !Array.isArray(it.combo_components) ||
-          it.combo_components.length === 0)
-      ) {
+      const hasSnapshot =
+        Array.isArray(it.combo_components) && it.combo_components.length > 0;
+      const knownNonCombo = it.product_variants && it.product_variants.is_combo === false;
+      if (it.variant_id && !hasSnapshot && !knownNonCombo) {
         candidateVarIds.add(it.variant_id);
       }
     }
@@ -177,12 +175,17 @@ async function enrichOrderItemsWithCombos(client: any, rawOrders: any[]) {
 
     if (comboVariants && comboVariants.length > 0) {
       const comboRecipeMap = new Map<string, any[]>();
-      for (const cv of comboVariants) {
-        const { data: recipe } = await client.rpc("get_combo_details", {
-          p_combo_variant_id: cv.id,
-        });
+      const recipeResults = await Promise.all(
+        comboVariants.map(async (cv: any) => {
+          const { data: recipe } = await client.rpc("get_combo_details", {
+            p_combo_variant_id: cv.id,
+          });
+          return { id: cv.id, recipe };
+        })
+      );
+      for (const { id, recipe } of recipeResults) {
         if (recipe && Array.isArray(recipe) && recipe.length > 0) {
-          comboRecipeMap.set(cv.id, recipe);
+          comboRecipeMap.set(id, recipe);
         }
       }
 
@@ -523,6 +526,94 @@ function getCanonicalPhoneMatchKey(
   };
 }
 
+function attachOtherOrdersFromSiblingRows(
+  rawOrders: any[],
+  orders: Order[],
+  siblingRows: any[]
+): string[] {
+  const allVariantsSet = new Set<string>();
+  const orderMatchKeys: Array<string | null> = [];
+
+  for (let i = 0; i < orders.length; i++) {
+    const raw = rawOrders[i];
+    const ord = orders[i];
+    const custPhone = raw?.customer_phone ?? ord?.phone;
+    const shipPhone = raw?.shipping_phone ?? ord?.shipping_phone;
+    const addrPhone = raw?.shipping_address?.phone ?? ord?.address?.phone;
+    const matchInfo = getCanonicalPhoneMatchKey(custPhone, shipPhone, addrPhone);
+    if (matchInfo) {
+      orderMatchKeys.push(matchInfo.key);
+      for (const v of matchInfo.variants) {
+        allVariantsSet.add(v);
+      }
+    } else {
+      orderMatchKeys.push(null);
+    }
+  }
+
+  const allVariants = Array.from(allVariantsSet);
+  if (allVariants.length === 0 || !Array.isArray(siblingRows) || siblingRows.length === 0) {
+    return allVariants;
+  }
+
+  const siblingMap = new Map<string, Order[]>();
+  const seenSiblingIds = new Set<string>();
+
+  for (const row of siblingRows) {
+    if (!row || !row.id || seenSiblingIds.has(String(row.id))) continue;
+    seenSiblingIds.add(String(row.id));
+
+    const rowMatch = getCanonicalPhoneMatchKey(row.customer_phone, row.shipping_phone);
+    if (!rowMatch) continue;
+
+    const effectiveStatus = resolveEffectiveOrderStatus(row.status, row.order_events);
+    const orderNum = row.order_number || row.id;
+    const list = siblingMap.get(rowMatch.key) || [];
+    list.push({
+      id: orderNum,
+      order_number: orderNum,
+      uuid: row.id,
+      db_id: row.id,
+      status: effectiveStatus,
+      payment: (row.payment_status as Order["payment"]) || "unpaid",
+      fulfillment: "unfulfilled",
+      method: "cod",
+      channel: "web",
+      subtotal: Number(row.grand_total) || 0,
+      discount_total: 0,
+      shipping_total: 0,
+      grand_total: Number(row.grand_total) || 0,
+      amount_paid: Number(row.amount_paid) || 0,
+      currency: "BDT",
+      date: row.placed_at || row.created_at || "",
+      customer: row.customer_name || "",
+      phone: row.customer_phone || row.shipping_phone || "",
+      email: "",
+      address: { division: "", district: "", address_line: "" },
+      items: [],
+      notes: [],
+      events: [],
+    });
+    siblingMap.set(rowMatch.key, list);
+  }
+
+  for (let i = 0; i < orders.length; i++) {
+    const key = orderMatchKeys[i];
+    if (!key) continue;
+    const ord = orders[i];
+    const candidates = siblingMap.get(key) || [];
+    ord.other_orders = candidates.filter((cand) => {
+      if (ord.uuid && cand.uuid && cand.uuid === ord.uuid) return false;
+      if (ord.db_id && cand.db_id && cand.db_id === ord.db_id) return false;
+      if (ord.order_number && cand.order_number && cand.order_number === ord.order_number) return false;
+      if (ord.id && (cand.id === ord.id || cand.order_number === ord.id)) return false;
+      return true;
+    });
+  }
+
+  return allVariants;
+}
+
 /**
  * Batch-enriches formatted orders with all live sibling orders from the database
  * across every status (including delivered, partially_delivered, cancelled, returned, etc.)
@@ -536,27 +627,7 @@ async function attachOtherOrdersFromDb(
   if (!orders || orders.length === 0) return;
 
   try {
-    const allVariantsSet = new Set<string>();
-    const orderMatchKeys: Array<string | null> = [];
-
-    for (let i = 0; i < orders.length; i++) {
-      const raw = rawOrders[i];
-      const ord = orders[i];
-      const custPhone = raw?.customer_phone ?? ord?.phone;
-      const shipPhone = raw?.shipping_phone ?? ord?.shipping_phone;
-      const addrPhone = raw?.shipping_address?.phone ?? ord?.address?.phone;
-      const matchInfo = getCanonicalPhoneMatchKey(custPhone, shipPhone, addrPhone);
-      if (matchInfo) {
-        orderMatchKeys.push(matchInfo.key);
-        for (const v of matchInfo.variants) {
-          allVariantsSet.add(v);
-        }
-      } else {
-        orderMatchKeys.push(null);
-      }
-    }
-
-    const allVariants = Array.from(allVariantsSet);
+    const allVariants = attachOtherOrdersFromSiblingRows(rawOrders, orders, []);
     if (allVariants.length === 0) return;
 
     const selectCols =
@@ -579,66 +650,34 @@ async function attachOtherOrdersFromDb(
         .order("created_at", { ascending: false })
         .limit(100),
     ]);
-    const siblingMap = new Map<string, Order[]>();
-    const seenSiblingIds = new Set<string>();
 
+    const combinedRows: any[] = [];
     for (const res of results) {
-      if (res?.error || !Array.isArray(res?.data)) continue;
-      for (const row of res.data) {
-        if (!row || !row.id || seenSiblingIds.has(String(row.id))) continue;
-        seenSiblingIds.add(String(row.id));
-
-        const rowMatch = getCanonicalPhoneMatchKey(row.customer_phone, row.shipping_phone);
-        if (!rowMatch) continue;
-
-        const effectiveStatus = resolveEffectiveOrderStatus(row.status, row.order_events);
-        const orderNum = row.order_number || row.id;
-        const list = siblingMap.get(rowMatch.key) || [];
-        list.push({
-          id: orderNum,
-          order_number: orderNum,
-          uuid: row.id,
-          db_id: row.id,
-          status: effectiveStatus,
-          payment: (row.payment_status as Order["payment"]) || "unpaid",
-          fulfillment: "unfulfilled",
-          method: "cod",
-          channel: "web",
-          subtotal: Number(row.grand_total) || 0,
-          discount_total: 0,
-          shipping_total: 0,
-          grand_total: Number(row.grand_total) || 0,
-          amount_paid: Number(row.amount_paid) || 0,
-          currency: "BDT",
-          date: row.placed_at || row.created_at || "",
-          customer: row.customer_name || "",
-          phone: row.customer_phone || row.shipping_phone || "",
-          email: "",
-          address: { division: "", district: "", address_line: "" },
-          items: [],
-          notes: [],
-          events: [],
-        });
-        siblingMap.set(rowMatch.key, list);
+      if (!res?.error && Array.isArray(res?.data)) {
+        combinedRows.push(...res.data);
       }
     }
-
-    for (let i = 0; i < orders.length; i++) {
-      const key = orderMatchKeys[i];
-      if (!key) continue;
-      const ord = orders[i];
-      const candidates = siblingMap.get(key) || [];
-      ord.other_orders = candidates.filter((cand) => {
-        if (ord.uuid && cand.uuid && cand.uuid === ord.uuid) return false;
-        if (ord.db_id && cand.db_id && cand.db_id === ord.db_id) return false;
-        if (ord.order_number && cand.order_number && cand.order_number === ord.order_number) return false;
-        if (ord.id && (cand.id === ord.id || cand.order_number === ord.id)) return false;
-        return true;
-      });
-    }
+    attachOtherOrdersFromSiblingRows(rawOrders, orders, combinedRows);
   } catch (err) {
     console.warn("[attachOtherOrdersFromDb] Could not resolve sibling orders:", err);
   }
+}
+
+function buildEmptyStatusCounts(): StatusCounts {
+  return {
+    all: 0,
+    reprint_required: 0,
+    paused: 0,
+    incomplete_order: 0,
+    pending: 0,
+    confirmed: 0,
+    processing: 0,
+    shipped: 0,
+    delivered: 0,
+    partially_delivered: 0,
+    cancelled: 0,
+    returned: 0,
+  };
 }
 
 /**
@@ -683,10 +722,91 @@ export async function getOrdersAction(
     endDate = format(endOfDay(nowDhaka), "yyyy-MM-dd");
   }
 
-  const from = (page - 1) * pageSize;
-  const to = from + pageSize - 1;
+  const startIso = startDate
+    ? startDate.includes("T")
+      ? startDate
+      : `${startDate}T00:00:00+06:00`
+    : null;
+  const endIso = endDate
+    ? endDate.includes("T")
+      ? endDate
+      : `${endDate}T23:59:59.999+06:00`
+    : null;
 
   const client = getSupabaseAdmin();
+
+  // Fast single-roundtrip PostgreSQL RPC path (uses pg_trgm GIN index + SQL aggregation + pre-joined relations)
+  if (typeof (client as any).rpc === "function") {
+    try {
+      const { data: rpcData, error: rpcError } = await client.rpc("admin_search_orders", {
+        p_page: page,
+        p_page_size: pageSize,
+        p_status: status,
+        p_channel: channel,
+        p_payment: payment,
+        p_search: cleanSearch,
+        p_sort_by: sortColumn,
+        p_sort_order: isAscending ? "asc" : "desc",
+        p_start_at: startIso,
+        p_end_at: endIso,
+        p_reprint_required: params.reprint_required ?? null,
+      });
+
+      if (
+        !rpcError &&
+        rpcData &&
+        typeof rpcData === "object" &&
+        !Array.isArray(rpcData) &&
+        Array.isArray((rpcData as any).orders)
+      ) {
+        const rawOrders: any[] = (rpcData as any).orders;
+        const totalCount = Number((rpcData as any).total_count) || 0;
+        const pageCount = Math.max(1, Math.ceil(totalCount / pageSize));
+        const hasMore = page < pageCount;
+        const orders: Order[] = rawOrders.map((row: any) => formatDbOrderRecord(row));
+        const siblingRows: any[] = Array.isArray((rpcData as any).sibling_orders)
+          ? (rpcData as any).sibling_orders
+          : [];
+        attachOtherOrdersFromSiblingRows(rawOrders, orders, siblingRows);
+
+        const rawCounts = ((rpcData as any).status_counts || {}) as Record<string, unknown>;
+        const statusCounts: StatusCounts = {
+          all: Number(rawCounts.all) || 0,
+          reprint_required: Number(rawCounts.reprint_required) || 0,
+          paused: Number(rawCounts.paused) || 0,
+          incomplete_order: Number(rawCounts.incomplete_order) || 0,
+          pending: Number(rawCounts.pending) || 0,
+          confirmed: Number(rawCounts.confirmed) || 0,
+          processing: Number(rawCounts.processing) || 0,
+          shipped: Number(rawCounts.shipped) || 0,
+          delivered: Number(rawCounts.delivered) || 0,
+          partially_delivered: Number(rawCounts.partially_delivered) || 0,
+          cancelled: Number(rawCounts.cancelled) || 0,
+          returned: Number(rawCounts.returned) || 0,
+        };
+
+        return {
+          orders,
+          totalCount,
+          pageCount,
+          page,
+          pageSize,
+          hasMore,
+          statusCounts,
+          totalRevenue: Number((rpcData as any).total_revenue) || 0,
+        };
+      }
+
+      if (rpcError && rpcError.code !== "42883") {
+        console.warn("admin_search_orders RPC fallback triggered:", rpcError.message);
+      }
+    } catch (rpcErr) {
+      console.warn("admin_search_orders RPC exception, falling back to query builder:", rpcErr);
+    }
+  }
+
+  const from = (page - 1) * pageSize;
+  const to = from + pageSize - 1;
 
   let partialDeliveredOrderIds: string[] | null = null;
   if (status === "partially_delivered") {
@@ -732,13 +852,11 @@ export async function getOrdersAction(
       q = q.eq("payment_status", payment);
     }
 
-    if (startDate) {
-      const startIso = startDate.includes("T") ? startDate : `${startDate}T00:00:00+06:00`;
+    if (startIso) {
       q = q.gte("placed_at", startIso);
     }
 
-    if (endDate) {
-      const endIso = endDate.includes("T") ? endDate : `${endDate}T23:59:59.999+06:00`;
+    if (endIso) {
       q = q.lte("placed_at", endIso);
     }
 
@@ -768,6 +886,7 @@ export async function getOrdersAction(
         name,
         name_bn,
         weight_grams,
+        is_combo,
         products (id, name, name_bn)
       )
     ),
@@ -823,12 +942,10 @@ export async function getOrdersAction(
           sq = sq.eq("payment_status", payment);
         }
       } else {
-        if (startDate) {
-          const startIso = startDate.includes("T") ? startDate : `${startDate}T00:00:00+06:00`;
+        if (startIso) {
           sq = sq.gte("placed_at", startIso);
         }
-        if (endDate) {
-          const endIso = endDate.includes("T") ? endDate : `${endDate}T23:59:59.999+06:00`;
+        if (endIso) {
           sq = sq.lte("placed_at", endIso);
         }
       }
@@ -863,21 +980,7 @@ export async function getOrdersAction(
   const orders: Order[] = rawOrders.map((row: any) => formatDbOrderRecord(row));
   await attachOtherOrdersFromDb(client, rawOrders, orders);
 
-  const initialStatusCounts: StatusCounts = {
-    all: 0,
-    reprint_required: 0,
-    paused: 0,
-    incomplete_order: 0,
-    pending: 0,
-    confirmed: 0,
-    processing: 0,
-    shipped: 0,
-    delivered: 0,
-    partially_delivered: 0,
-    cancelled: 0,
-    returned: 0,
-  };
-
+  const initialStatusCounts = buildEmptyStatusCounts();
   let totalRevenue = 0;
 
   if (statsRes.data && Array.isArray(statsRes.data)) {
