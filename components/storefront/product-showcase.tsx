@@ -841,6 +841,8 @@ export function ProductShowcase({
         defaultHotline={defaultHotline}
         storeName={storeName}
         logoUrl={logoUrl}
+        messengerUrl={messengerUrl}
+        imoUrl={imoUrl}
         activeSection={
           activeSectionIndex === 0
             ? "intro"

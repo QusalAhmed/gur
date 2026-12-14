@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   CART_DOCK_LOOP_INTERVAL_MS,
+  buildMobileDockContactChannels,
   formatMobileDockPrice,
   getNextCartDockPhase,
+  getRadialArcOffsets,
   resolveCartDockDisplay,
 } from "@/components/storefront/mobile-dock";
 
@@ -109,5 +111,86 @@ describe("MobileDock cart label loop logic", () => {
     expect(formatMobileDockPrice(1399.6, "en")).toBe("৳1,400");
     expect(formatMobileDockPrice(-50, "en")).toBe("৳0");
     expect(formatMobileDockPrice(Number.NaN, "bn")).toBe("৳০");
+  });
+});
+
+describe("MobileDock radial contact arc helpers", () => {
+  it("builds a 5-channel peak-centered arc when Messenger and IMO are configured", () => {
+    const channels = buildMobileDockContactChannels({
+      lang: "bn",
+      hotline: "01843557389",
+      messengerUrl: "https://m.me/1469306489588846",
+      imoUrl: "https://s.imoim.net/H1lfS1",
+      refCode: "W1234",
+    });
+
+    expect(channels.map((c) => c.id)).toEqual([
+      "imo",
+      "whatsapp",
+      "phone",
+      "messenger",
+      "sms",
+    ]);
+    expect(channels.map((c) => c.label)).toEqual([
+      "ইমো",
+      "হোয়াটসঅ্যাপ",
+      "কল করুন",
+      "মেসেঞ্জার",
+      "এসএমএস",
+    ]);
+    expect(channels.every((c) => c.tooltip.trim().length > 0)).toBe(true);
+    expect(channels[2].tooltip).toContain("01843557389");
+    expect(channels[2].href).toBe("tel:01843557389");
+    expect(channels[1].href).toContain("https://wa.me/8801843557389?text=");
+    expect(channels[1].href).toContain("W1234");
+    expect(channels[3].href).toContain("https://m.me/1469306489588846");
+    expect(channels[3].href).toContain("W1234");
+    expect(channels[4].href).toContain("sms:01843557389?body=");
+  });
+
+  it("omits Messenger or IMO cleanly when explicitly disabled with empty strings", () => {
+    const onlyCore = buildMobileDockContactChannels({
+      lang: "en",
+      hotline: "01843557389",
+      messengerUrl: "",
+      imoUrl: "",
+    });
+    expect(onlyCore.map((c) => c.id)).toEqual(["whatsapp", "phone", "sms"]);
+    expect(onlyCore.map((c) => c.label)).toEqual([
+      "WhatsApp",
+      "Direct Call",
+      "SMS",
+    ]);
+
+    const withMessengerOnly = buildMobileDockContactChannels({
+      lang: "en",
+      hotline: "01843557389",
+      messengerUrl: "https://m.me/1469306489588846",
+      imoUrl: "",
+    });
+    expect(withMessengerOnly.map((c) => c.id)).toEqual([
+      "whatsapp",
+      "phone",
+      "messenger",
+      "sms",
+    ]);
+  });
+
+  it("returns symmetric radial arc coordinates with center peak higher than flanks", () => {
+    const five = getRadialArcOffsets(5);
+    expect(five).toHaveLength(5);
+    expect(five[2].x).toBe(0);
+    expect(five[0].x).toBe(-five[4].x);
+    expect(five[1].x).toBe(-five[3].x);
+    expect(five[0].y).toBe(five[4].y);
+    expect(five[1].y).toBe(five[3].y);
+    expect(five[2].y).toBeLessThan(five[1].y);
+    expect(five[1].y).toBeLessThan(five[0].y);
+
+    const three = getRadialArcOffsets(3);
+    expect(three).toHaveLength(3);
+    expect(three[1].x).toBe(0);
+    expect(three[0].x).toBe(-three[2].x);
+    expect(three[1].y).toBeLessThan(three[0].y);
   });
 });
