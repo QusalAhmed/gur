@@ -193,4 +193,55 @@ describe("MobileDock radial contact arc helpers", () => {
     expect(three[0].x).toBe(-three[2].x);
     expect(three[1].y).toBeLessThan(three[0].y);
   });
+
+  it("ensures radial icon circles and badge labels never overlap each other for 3, 4, or 5 items", () => {
+    const circleSize = 48;
+    const badgeGap = 10;
+    const badgeHeight = 22;
+    const badgeMaxWidth = 88; // wide Bengali pill like "হোয়াটসঅ্যাপ"
+
+    for (const count of [3, 4, 5]) {
+      const points = getRadialArcOffsets(count);
+      const boxes = points.map((p) => {
+        const bottom = Math.abs(p.y) + 14;
+        const badgeTop = bottom + badgeHeight;
+        const circleBottom = badgeTop + badgeGap;
+        const circleTop = circleBottom + circleSize;
+        return {
+          circle: {
+            left: p.x - circleSize / 2,
+            right: p.x + circleSize / 2,
+            bottom: circleBottom,
+            top: circleTop,
+          },
+          badge: {
+            left: p.x - badgeMaxWidth / 2,
+            right: p.x + badgeMaxWidth / 2,
+            bottom,
+            top: badgeTop,
+          },
+        };
+      });
+
+      for (let i = 0; i < boxes.length; i++) {
+        for (let j = i + 1; j < boxes.length; j++) {
+          const a = boxes[i];
+          const b = boxes[j];
+          const overlaps = (
+            r1: { left: number; right: number; bottom: number; top: number },
+            r2: { left: number; right: number; bottom: number; top: number }
+          ) =>
+            r1.left < r2.right &&
+            r1.right > r2.left &&
+            r1.bottom < r2.top &&
+            r1.top > r2.bottom;
+
+          expect(overlaps(a.circle, b.circle)).toBe(false);
+          expect(overlaps(a.badge, b.circle)).toBe(false);
+          expect(overlaps(a.circle, b.badge)).toBe(false);
+          expect(overlaps(a.badge, b.badge)).toBe(false);
+        }
+      }
+    }
+  });
 });

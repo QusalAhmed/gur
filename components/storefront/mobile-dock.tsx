@@ -62,39 +62,39 @@ export interface RadialArcPoint {
 
 /**
  * Computes symmetric semicircular (x, y) offsets in px relative to the center FAB
- * anchor for 1..5 radial speed-dial actions, keeping >= 70px center-to-center spacing
- * and safe horizontal clearance even on narrow 320px viewports.
+ * anchor for 1..5 radial speed-dial actions, guaranteeing zero overlap between
+ * every icon circle and neighboring pill labels even on 320px viewports.
  */
 export function getRadialArcOffsets(count: number): RadialArcPoint[] {
   if (count <= 0) return [];
   if (count === 1) return [{ x: 0, y: -124 }];
   if (count === 2) {
     return [
-      { x: -56, y: -112 },
-      { x: 56, y: -112 },
+      { x: -64, y: -100 },
+      { x: 64, y: -100 },
     ];
   }
   if (count === 3) {
     return [
-      { x: -86, y: -82 },
-      { x: 0, y: -130 },
-      { x: 86, y: -82 },
+      { x: -98, y: -52 },
+      { x: 0, y: -148 },
+      { x: 98, y: -52 },
     ];
   }
   if (count === 4) {
     return [
-      { x: -108, y: -62 },
-      { x: -42, y: -122 },
-      { x: 42, y: -122 },
-      { x: 108, y: -62 },
+      { x: -116, y: -32 },
+      { x: -48, y: -132 },
+      { x: 48, y: -132 },
+      { x: 116, y: -32 },
     ];
   }
   return [
-    { x: -114, y: -56 },
-    { x: -66, y: -112 },
-    { x: 0, y: -136 },
-    { x: 66, y: -112 },
-    { x: 114, y: -56 },
+    { x: -122, y: -30 },
+    { x: -82, y: -118 },
+    { x: 0, y: -168 },
+    { x: 82, y: -118 },
+    { x: 122, y: -30 },
   ];
 }
 
@@ -432,6 +432,7 @@ export function MobileDock({
   const [isVisible, setIsVisible] = useState(true);
   const [isContactMenuOpen, setIsContactMenuOpen] = useState(false);
   const [copiedHotline, setCopiedHotline] = useState(false);
+  const [activeTooltip, setActiveTooltip] = useState<string | null>(null);
 
   const lastScrollY = useRef(0);
   const idleTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -513,6 +514,7 @@ export function MobileDock({
 
   const closeContactMenu = useCallback(() => {
     setIsContactMenuOpen(false);
+    setActiveTooltip(null);
   }, []);
 
   // Close radial menu on Escape key and return focus to trigger
@@ -521,13 +523,13 @@ export function MobileDock({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        setIsContactMenuOpen(false);
+        closeContactMenu();
         callTriggerRef.current?.focus();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isContactMenuOpen]);
+  }, [isContactMenuOpen, closeContactMenu]);
 
   const t = STOREFRONT_TEXT[lang];
   const displayName = storeName || t.storeName;
@@ -587,6 +589,7 @@ export function MobileDock({
 
   const handleToggleContactMenu = () => {
     setIsVisible(true);
+    setActiveTooltip(null);
     setIsContactMenuOpen((prev) => !prev);
   };
 
@@ -610,7 +613,7 @@ export function MobileDock({
         storeName: displayName,
       },
     });
-    setIsContactMenuOpen(false);
+    closeContactMenu();
   };
 
   const handleCopyHotline = async (e: React.MouseEvent) => {
@@ -715,7 +718,7 @@ export function MobileDock({
                     ? { duration: 0 }
                     : { duration: 0.2, delay: 0.05, ease: [0.22, 1, 0.36, 1] }
                 }
-                style={{ bottom: 266 }}
+                style={{ bottom: 282 }}
                 className="pointer-events-auto absolute left-1/2 -translate-x-1/2"
               >
                 <button
@@ -738,17 +741,23 @@ export function MobileDock({
                   className="inline-flex items-center gap-2 rounded-full bg-stone-900/90 hover:bg-stone-900 text-stone-100 border border-white/15 px-3.5 py-1.5 shadow-lg backdrop-blur-md text-[11px] font-medium whitespace-nowrap touch-manipulation cursor-pointer active:scale-95 transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
                 >
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" aria-hidden="true" />
-                  <span className="font-mono font-bold tracking-tight text-white">
-                    {defaultHotline}
-                  </span>
-                  <span className="text-stone-400" aria-hidden="true">•</span>
-                  <span className="text-stone-300">
-                    {lang === "bn" ? "সকাল ৮–রাত ১০" : "8AM–10PM"}
-                  </span>
-                  {copiedHotline ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
+                  {activeTooltip ? (
+                    <span className="font-medium text-emerald-200">{activeTooltip}</span>
                   ) : (
-                    <Copy className="w-3.5 h-3.5 text-stone-300 shrink-0" aria-hidden="true" />
+                    <>
+                      <span className="font-mono font-bold tracking-tight text-white">
+                        {defaultHotline}
+                      </span>
+                      <span className="text-stone-400" aria-hidden="true">•</span>
+                      <span className="text-stone-300">
+                        {lang === "bn" ? "সকাল ৮–রাত ১০" : "8AM–10PM"}
+                      </span>
+                      {copiedHotline ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5 text-stone-300 shrink-0" aria-hidden="true" />
+                      )}
+                    </>
                   )}
                 </button>
               </motion.div>
@@ -809,22 +818,14 @@ export function MobileDock({
                       target={item.external ? "_blank" : undefined}
                       rel={item.external ? "noopener noreferrer" : undefined}
                       onClick={(e) => handleChannelClick(item.id, e)}
+                      onMouseEnter={() => setActiveTooltip(item.tooltip)}
+                      onMouseLeave={() => setActiveTooltip(null)}
+                      onFocus={() => setActiveTooltip(item.tooltip)}
+                      onBlur={() => setActiveTooltip(null)}
                       aria-label={item.ariaLabel}
                       title={item.tooltip}
                       className="group relative flex flex-col items-center touch-manipulation cursor-pointer focus-visible:outline-none"
                     >
-                      {/* Extended detail tooltip on hover / keyboard focus */}
-                      <span
-                        role="tooltip"
-                        className="pointer-events-none absolute bottom-full mb-2 left-1/2 -translate-x-1/2 opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 group-focus-visible:opacity-100 group-focus-visible:translate-y-0 transition-all duration-150 z-20 whitespace-nowrap rounded-lg bg-stone-950/95 text-stone-100 text-[10.5px] font-medium leading-none px-2.5 py-1.5 shadow-xl border border-white/15"
-                      >
-                        {item.tooltip}
-                        <span
-                          aria-hidden="true"
-                          className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 rotate-45 bg-stone-950/95 border-r border-b border-white/15"
-                        />
-                      </span>
-
                       <span className="w-12 h-12 rounded-full bg-white text-stone-900 shadow-[0_8px_22px_rgba(0,0,0,0.28)] border border-white/90 flex items-center justify-center group-active:scale-90 group-hover:scale-105 transition-transform group-focus-visible:ring-2 group-focus-visible:ring-emerald-400">
                         <DockChannelIcon id={item.id} />
                       </span>
@@ -845,7 +846,7 @@ export function MobileDock({
           )}
         </AnimatePresence>
 
-        <div className="grid grid-cols-3 items-center w-full max-w-sm mx-auto h-14 sm:h-15 px-2">
+        <div className="grid grid-cols-3 items-center w-full max-w-sm mx-auto h-15 px-2">
           {/* 1. Home Tab */}
           <button
             type="button"
@@ -1041,7 +1042,7 @@ export function MobileDock({
               </span>
             )}
             {activeSection === "checkout" && (
-              <span className="absolute bottom-0.5 w-1 h-1 rounded-full bg-amber-800 dark:bg-amber-400" />
+              <span className="absolute bottom-1 w-1 h-1 rounded-full bg-amber-800 dark:bg-amber-400" />
             )}
           </button>
         </div>
