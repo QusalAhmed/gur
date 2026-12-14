@@ -5,6 +5,10 @@ import {
   buildSupplierKhata,
   getBalanceStatus,
 } from "@/lib/supplier-ledger";
+import {
+  supplierPaymentFormSchema,
+  supplierPurchaseFormSchema,
+} from "@/lib/validations/supplier";
 
 describe("Supplier Purchase & Cash Ledger Math", () => {
   it("computes multi-line purchase totals with extra charges and discount", () => {
@@ -134,5 +138,103 @@ describe("Supplier Purchase & Cash Ledger Math", () => {
       settlementStatus: "voided",
       isPartiallyPaid: false,
     });
+  });
+});
+
+describe("Supplier Form Validation Schemas", () => {
+  const VALID_SUPPLIER_ID = "11111111-1111-4111-8111-111111111111";
+  const VALID_PRODUCT_ID = "22222222-2222-4222-8222-222222222222";
+  const VALID_PURCHASE_ID = "33333333-3333-4333-8333-333333333333";
+
+  it("rejects unselected supplier or product and invalid discount in purchase form", () => {
+    const emptyRes = supplierPurchaseFormSchema.safeParse({
+      supplierId: "",
+      purchaseDate: "2026-12-14",
+      items: [{ key: "1", productId: "", itemName: "", quantity: "0", unitPrice: "-5" }],
+      extraCharges: "0",
+      discountAmount: "0",
+      paidNowAmount: "",
+      notes: "",
+    });
+    expect(emptyRes.success).toBe(false);
+    if (!emptyRes.success) {
+      const paths = emptyRes.error.issues.map((i) => i.path.join("."));
+      expect(paths).toContain("supplierId");
+      expect(paths).toContain("items.0.productId");
+      expect(paths).toContain("items.0.quantity");
+      expect(paths).toContain("items.0.unitPrice");
+    }
+
+    const overDiscount = supplierPurchaseFormSchema.safeParse({
+      supplierId: VALID_SUPPLIER_ID,
+      purchaseDate: "2026-12-14",
+      items: [
+        {
+          key: "1",
+          productId: VALID_PRODUCT_ID,
+          itemName: "Patali Gur",
+          quantity: "10",
+          unitPrice: "200",
+        },
+      ],
+      extraCharges: "100",
+      discountAmount: "2500",
+      paidNowAmount: "",
+      notes: "",
+    });
+    expect(overDiscount.success).toBe(false);
+    if (!overDiscount.success) {
+      expect(overDiscount.error.issues.some((i) => i.path.join(".") === "discountAmount")).toBe(true);
+    }
+  });
+
+  it("accepts a valid main-product purchase payload", () => {
+    const valid = supplierPurchaseFormSchema.safeParse({
+      supplierId: VALID_SUPPLIER_ID,
+      purchaseDate: "2026-12-14",
+      items: [
+        {
+          key: "1",
+          productId: VALID_PRODUCT_ID,
+          itemName: "Patali Gur",
+          quantity: "25.5",
+          unitPrice: "320",
+        },
+      ],
+      extraCharges: "150",
+      discountAmount: "100",
+      paidNowAmount: "5000",
+      notes: "Delivered fresh",
+    });
+    expect(valid.success).toBe(true);
+  });
+
+  it("validates supplier cash payment fields accurately", () => {
+    const invalid = supplierPaymentFormSchema.safeParse({
+      supplierId: "",
+      purchaseId: "__none__",
+      paymentDate: "2026-12-14",
+      amount: "0",
+      paymentMethod: "cash",
+      reference: "",
+      notes: "",
+    });
+    expect(invalid.success).toBe(false);
+    if (!invalid.success) {
+      const paths = invalid.error.issues.map((i) => i.path.join("."));
+      expect(paths).toContain("supplierId");
+      expect(paths).toContain("amount");
+    }
+
+    const valid = supplierPaymentFormSchema.safeParse({
+      supplierId: VALID_SUPPLIER_ID,
+      purchaseId: VALID_PURCHASE_ID,
+      paymentDate: "2026-12-14",
+      amount: "5000",
+      paymentMethod: "bkash",
+      reference: "TRX998877",
+      notes: "Partial payment",
+    });
+    expect(valid.success).toBe(true);
   });
 });

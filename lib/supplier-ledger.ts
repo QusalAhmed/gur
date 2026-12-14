@@ -257,3 +257,17 @@ export function buildSupplierKhata(
     netBalance: running,
   };
 }
+
+/** Returns today's YYYY-MM-DD calendar date in Asia/Dhaka timezone. */
+export function todayDhakaIso(): string {
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Dhaka",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}

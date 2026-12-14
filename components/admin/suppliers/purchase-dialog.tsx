@@ -1,9 +1,10 @@
 "use client";
 
 import * as React from "react";
+import { useForm, revalidateLogic } from "@tanstack/react-form";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Loader2, Plus, Scale, Trash2 } from "lucide-react";
+import { Loader2, Plus, RotateCcw, Scale, Trash2 } from "lucide-react";
 import {
   ResponsiveDialog as Dialog,
   ResponsiveDialogContent as DialogContent,
@@ -13,6 +14,7 @@ import {
   ResponsiveDialogTitle as DialogTitle,
 } from "@/components/ui/responsive-dialog";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -24,13 +26,25 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
+  createShallowSelector,
+  ErrorSummaryItem,
+  FormErrorSummary,
+  FormFieldError,
+  getFieldErrorMessage,
+} from "@/components/ui/tanstack-form";
+import {
   CatalogProductOption,
   HubPurchase,
   HubSupplier,
   saveSupplierPurchaseAction,
 } from "@/actions/supplier-ops";
 import { formatBDT } from "@/lib/admin-format";
-import { computePurchaseTotals, roundMoney } from "@/lib/supplier-ledger";
+import { computePurchaseTotals, roundMoney, todayDhakaIso } from "@/lib/supplier-ledger";
+import {
+  PurchaseLineFormValue,
+  supplierPurchaseFormSchema,
+  SupplierPurchaseFormValues,
+} from "@/lib/validations/supplier";
 
 interface PurchaseDialogProps {
   open: boolean;
@@ -43,39 +57,79 @@ interface PurchaseDialogProps {
   onSuccess?: () => void;
 }
 
-interface LineState {
-  key: string;
-  productKey: string;
-  productId: string | null;
-  itemName: string;
-  quantity: string;
-  unitPrice: string;
-}
-
-function todayDhakaIso(): string {
-  try {
-    return new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Asia/Dhaka",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(new Date());
-  } catch {
-    return new Date().toISOString().slice(0, 10);
-  }
-}
-
-function emptyLine(seed = 0, products: CatalogProductOption[] = []): LineState {
-  const firstProduct = products[0];
+function emptyLine(seed = 0): PurchaseLineFormValue {
   return {
     key: `line-${seed}-${Date.now()}`,
-    productKey: firstProduct ? firstProduct.productId : "__custom__",
-    productId: firstProduct ? firstProduct.productId : null,
-    itemName: firstProduct ? firstProduct.name : "",
+    productId: "",
+    itemName: "",
     quantity: "",
     unitPrice: "",
   };
 }
+
+function buildPurchaseErrorSummary(
+  fieldMeta: Record<string, { errors?: unknown[] } | undefined>
+): ErrorSummaryItem[] {
+  const staticMap: Record<string, { id: string; label: string }> = {
+    supplierId: { id: "pur-supplier", label: "Supplier / Gachi" },
+    purchaseDate: { id: "pur-date", label: "Purchase Date" },
+    items: { id: "pur-item-0-product", label: "Products" },
+    extraCharges: { id: "pur-extra", label: "Extra / Transport" },
+    discountAmount: { id: "pur-discount", label: "Discount" },
+    paidNowAmount: { id: "pur-paid-now", label: "Cash Paid Now" },
+    notes: { id: "pur-notes", label: "Notes" },
+  };
+
+  const results: ErrorSummaryItem[] = [];
+  for (const [name, meta] of Object.entries(fieldMeta)) {
+    const firstErr = meta?.errors?.find(Boolean);
+    if (!firstErr) continue;
+
+    const itemMatch = /^items\[(\d+)\]\.(productId|quantity|unitPrice)$/.exec(name);
+    if (itemMatch) {
+      const idx = Number(itemMatch[1]);
+      const prop = itemMatch[2];
+      const propMeta =
+        prop === "productId"
+          ? { id: `pur-item-${idx}-product`, label: `Product #${idx + 1}` }
+          : prop === "quantity"
+            ? { id: `pur-item-${idx}-qty`, label: `Weight #${idx + 1}` }
+            : { id: `pur-item-${idx}-rate`, label: `Rate #${idx + 1}` };
+      results.push({
+        id: propMeta.id,
+        label: propMeta.label,
+        message: getFieldErrorMessage(firstErr),
+      });
+      continue;
+    }
+
+    const mapped = staticMap[name];
+    if (mapped) {
+      results.push({
+        id: mapped.id,
+        label: mapped.label,
+        message: getFieldErrorMessage(firstErr),
+      });
+    }
+  }
+  return results;
+}
+
+const purchaseTotalsSelector = createShallowSelector(
+  (state: {
+    values: SupplierPurchaseFormValues;
+    isDirty: boolean;
+    isSubmitting: boolean;
+    submissionAttempts: number;
+  }) => ({
+    items: state.values.items,
+    extraCharges: state.values.extraCharges,
+    discountAmount: state.values.discountAmount,
+    isDirty: state.isDirty,
+    isSubmitting: state.isSubmitting,
+    submissionAttempts: state.submissionAttempts,
+  })
+);
 
 export function PurchaseDialog({
   open,
@@ -118,111 +172,54 @@ function PurchaseFormBody({
 }: Omit<PurchaseDialogProps, "open" | "onOpenChange"> & { onClose: () => void }) {
   const queryClient = useQueryClient();
   const nextLineSeedRef = React.useRef(1);
+  const errorSummaryRef = React.useRef<HTMLDivElement>(null);
 
-  const initialSupplierId =
-    purchase?.supplierId ||
-    defaultSupplierId ||
-    suppliers.find((s) => s.isActive)?.id ||
-    suppliers[0]?.id ||
-    "";
-
-  const [supplierId, setSupplierId] = React.useState(initialSupplierId);
-  const [prevDefaultSupplierId, setPrevDefaultSupplierId] = React.useState(defaultSupplierId);
-  if (defaultSupplierId && defaultSupplierId !== prevDefaultSupplierId) {
-    setPrevDefaultSupplierId(defaultSupplierId);
-    if (!purchase) setSupplierId(defaultSupplierId);
-  }
-
-  const [purchaseDate, setPurchaseDate] = React.useState(
-    purchase?.purchaseDate || todayDhakaIso()
+  const initialValues = React.useMemo<SupplierPurchaseFormValues>(
+    () => ({
+      supplierId: purchase?.supplierId || defaultSupplierId || "",
+      purchaseDate: purchase?.purchaseDate || todayDhakaIso(),
+      items:
+        purchase && purchase.items.length > 0
+          ? purchase.items.map((it) => {
+              const matched = it.productId
+                ? products.find((p) => p.productId === it.productId)
+                : undefined;
+              return {
+                key: it.id,
+                productId: matched ? matched.productId : "",
+                itemName: matched ? matched.name : "",
+                quantity: String(it.quantity),
+                unitPrice: String(it.unitPrice),
+              };
+            })
+          : [emptyLine(0)],
+      extraCharges: String(purchase?.extraCharges ?? 0),
+      discountAmount: String(purchase?.discountAmount ?? 0),
+      paidNowAmount: "",
+      notes: purchase?.notes ?? "",
+    }),
+    [purchase, defaultSupplierId, products]
   );
-  const [lines, setLines] = React.useState<LineState[]>(() =>
-    purchase && purchase.items.length > 0
-      ? purchase.items.map((it) => {
-          const matched = it.productId
-            ? products.find((p) => p.productId === it.productId)
-            : undefined;
-          return {
-            key: it.id,
-            productKey: matched ? matched.productId : "__custom__",
-            productId: matched ? matched.productId : null,
-            itemName: it.itemName,
-            quantity: String(it.quantity),
-            unitPrice: String(it.unitPrice),
-          };
-        })
-      : [emptyLine(0, products)]
-  );
-  const [extraCharges, setExtraCharges] = React.useState(String(purchase?.extraCharges ?? 0));
-  const [discountAmount, setDiscountAmount] = React.useState(
-    String(purchase?.discountAmount ?? 0)
-  );
-  const [notes, setNotes] = React.useState(purchase?.notes ?? "");
-
-  const [paidNowAmount, setPaidNowAmount] = React.useState("");
-
-  const totalWeightKg = React.useMemo(
-    () =>
-      roundMoney(
-        lines.reduce((sum, l) => sum + Math.max(0, Number(l.quantity) || 0), 0)
-      ),
-    [lines]
-  );
-
-  const totals = React.useMemo(
-    () =>
-      computePurchaseTotals(
-        lines.map((l) => ({
-          quantity: Number(l.quantity) || 0,
-          unitPrice: Number(l.unitPrice) || 0,
-        })),
-        Number(extraCharges) || 0,
-        Number(discountAmount) || 0
-      ),
-    [lines, extraCharges, discountAmount]
-  );
-
-  const updateLine = (key: string, patch: Partial<LineState>) => {
-    setLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...patch } : l)));
-  };
-
-  const handleProductChange = (key: string, val: string) => {
-    if (!val || val === "__custom__") {
-      updateLine(key, {
-        productKey: "__custom__",
-        productId: null,
-        itemName: "",
-      });
-      return;
-    }
-    const found = products.find((p) => p.productId === val);
-    if (found) {
-      updateLine(key, {
-        productKey: found.productId,
-        productId: found.productId,
-        itemName: found.name,
-      });
-    }
-  };
 
   const saveMutation = useMutation({
-    mutationFn: async (
-      prepared: Array<{
-        productId: string | null;
-        itemName: string;
-        quantity: number;
-        unitPrice: number;
-      }>
-    ) => {
+    mutationFn: async (values: SupplierPurchaseFormValues) => {
+      const prepared = values.items.map((l) => ({
+        productId: l.productId,
+        itemName: l.itemName.trim(),
+        quantity: Number(l.quantity),
+        unitPrice: Number(l.unitPrice),
+      }));
+
       const res = await saveSupplierPurchaseAction({
         id: purchase?.id,
-        supplierId,
-        purchaseDate,
-        extraCharges: Number(extraCharges || 0),
-        discountAmount: Number(discountAmount || 0),
-        notes: notes.trim() || undefined,
+        supplierId: values.supplierId,
+        purchaseDate: values.purchaseDate,
+        extraCharges: Number(values.extraCharges || 0),
+        discountAmount: Number(values.discountAmount || 0),
+        notes: values.notes.trim() || undefined,
         items: prepared,
-        paidNowAmount: !purchase && paidNowAmount ? Number(paidNowAmount) : undefined,
+        paidNowAmount:
+          !purchase && values.paidNowAmount ? Number(values.paidNowAmount) : undefined,
       });
 
       if (!res.ok) {
@@ -241,365 +238,626 @@ function PurchaseFormBody({
     },
   });
 
-  const isPending = saveMutation.isPending;
+  const form = useForm({
+    defaultValues: initialValues,
+    validationLogic: revalidateLogic({
+      mode: "blur",
+      modeAfterSubmission: "change",
+    }),
+    validators: {
+      onDynamic: supplierPurchaseFormSchema,
+    },
+    onSubmit: async ({ value }) => {
+      await saveMutation.mutateAsync(value);
+    },
+    onSubmitInvalid: () => {
+      requestAnimationFrame(() => {
+        errorSummaryRef.current?.focus();
+      });
+    },
+  });
 
-  const handleSubmit = () => {
-    if (!supplierId) {
-      toast.error("Select a supplier first.");
-      return;
-    }
-    if (!totals.isDiscountValid) {
-      toast.error("Discount cannot exceed subtotal plus extra charges.");
-      return;
-    }
-
-    const prepared = lines.map((l) => ({
-      productId: l.productId,
-      itemName: l.itemName.trim(),
-      quantity: Number(l.quantity),
-      unitPrice: Number(l.unitPrice),
-    }));
-
+  const prevDefaultSupplierIdRef = React.useRef(defaultSupplierId);
+  React.useEffect(() => {
     if (
-      prepared.some(
-        (l) => !l.itemName || !l.quantity || l.quantity <= 0 || isNaN(l.unitPrice) || l.unitPrice < 0
-      )
+      !purchase &&
+      defaultSupplierId &&
+      defaultSupplierId !== prevDefaultSupplierIdRef.current
     ) {
-      toast.error("Complete every row with product name, positive weight (kg), and rate.");
-      return;
+      prevDefaultSupplierIdRef.current = defaultSupplierId;
+      form.setFieldValue("supplierId", defaultSupplierId);
     }
-
-    saveMutation.mutate(prepared);
-  };
+  }, [defaultSupplierId, purchase, form]);
 
   return (
-    <>
+    <form
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        form.handleSubmit();
+      }}
+      className="space-y-4"
+    >
       <DialogHeader>
-        <DialogTitle>
-          {purchase ? `Edit Purchase ${purchase.purchaseNumber}` : "Record Supplier Purchase"}
-        </DialogTitle>
+        <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
+          <DialogTitle>
+            {purchase ? `Edit Purchase ${purchase.purchaseNumber}` : "Record Supplier Purchase"}
+          </DialogTitle>
+          <form.Subscribe selector={(state) => state.isDirty}>
+            {(isDirty) =>
+              isDirty ? (
+                <Badge
+                  variant="outline"
+                  className="text-[10px] border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300"
+                >
+                  Unsaved changes
+                </Badge>
+              ) : null
+            }
+          </form.Subscribe>
+        </div>
         <DialogDescription className="text-xs">
-          Log supplier deliveries by product and weight in kilograms (kg), with optional immediate cash payout.
+          Log supplier deliveries by main product and weight in kilograms (kg), with optional immediate cash payout.
         </DialogDescription>
       </DialogHeader>
 
-      <div className="space-y-4 py-2 text-xs">
+      <form.Subscribe
+        selector={(state) => ({
+          submissionAttempts: state.submissionAttempts,
+          fieldMeta: state.fieldMeta,
+        })}
+      >
+        {({ submissionAttempts, fieldMeta }) => {
+          if (submissionAttempts === 0) return null;
+          const summaryItems = buildPurchaseErrorSummary(fieldMeta);
+          return <FormErrorSummary ref={errorSummaryRef} items={summaryItems} />;
+        }}
+      </form.Subscribe>
+
+      <div className="space-y-4 py-1 text-xs">
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="sm:col-span-2 space-y-1">
-            <div className="flex items-center justify-between">
-              <Label className="text-xs">
-                Supplier / Gachi <span className="text-destructive">*</span>
-              </Label>
-              {!purchase && onRequestNewSupplier && (
-                <button
-                  type="button"
-                  onClick={onRequestNewSupplier}
-                  className="text-[11px] font-medium text-amber-700 dark:text-amber-400 hover:underline cursor-pointer"
-                >
-                  + Quick add supplier
-                </button>
-              )}
-            </div>
-            <Select value={supplierId} onValueChange={(v) => setSupplierId(v ?? "")}>
-              <SelectTrigger className="h-9 w-full min-w-0 text-xs">
-                <SelectValue placeholder="Choose supplier" />
-              </SelectTrigger>
-              <SelectContent>
-                {suppliers.map((s) => (
-                  <SelectItem key={s.id} value={s.id} className="text-xs">
-                    {s.name} {!s.isActive && "(Inactive)"}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="space-y-1">
-            <Label htmlFor="pur-date" className="text-xs">
-              Purchase Date <span className="text-destructive">*</span>
-            </Label>
-            <Input
-              id="pur-date"
-              type="date"
-              value={purchaseDate}
-              onChange={(e) => setPurchaseDate(e.target.value)}
-              className="h-9 text-xs font-mono"
-            />
-          </div>
-        </div>
-
-        {/* Weighbridge / Product Lines */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <Label className="text-xs font-medium">Products (Weight in kg)</Label>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-7 text-xs"
-              onClick={() => {
-                const seed = nextLineSeedRef.current++;
-                setLines((prev) => [...prev, emptyLine(seed, products)]);
-              }}
-            >
-              <Plus className="h-3.5 w-3.5 mr-1" />
-              Add Product
-            </Button>
-          </div>
-
-          <div className="rounded-lg border border-border overflow-hidden bg-card">
-            <div className="divide-y divide-border/70">
-              {lines.map((line, index) => {
-                const lineTotal = roundMoney(
-                  (Number(line.quantity) || 0) * (Number(line.unitPrice) || 0)
-                );
-                const isCustom = line.productKey === "__custom__";
-
-                return (
-                  <div key={line.key} className="p-3 space-y-2.5">
-                    {/* Full-width Product selector */}
-                    <div className="space-y-1.5 min-w-0">
-                      <Label className="text-[11px] text-muted-foreground">
-                        Product #{index + 1} <span className="text-destructive">*</span>
-                      </Label>
-                      <Select
-                        value={line.productKey}
-                        onValueChange={(val) =>
-                          handleProductChange(line.key, val ?? "__custom__")
-                        }
+          <form.Field name="supplierId">
+            {(field) => {
+              const showErr =
+                (field.state.meta.isTouched || form.state.submissionAttempts > 0) &&
+                field.state.meta.errors.length > 0;
+              return (
+                <div className="sm:col-span-2 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="pur-supplier" className="text-xs">
+                      Supplier / Gachi <span className="text-destructive">*</span>
+                    </Label>
+                    {!purchase && onRequestNewSupplier && (
+                      <button
+                        type="button"
+                        onClick={onRequestNewSupplier}
+                        className="text-[11px] font-medium text-amber-700 dark:text-amber-400 hover:underline cursor-pointer"
                       >
-                        <SelectTrigger
-                          className="h-9 w-full min-w-0 text-xs bg-background"
-                          aria-label={`Select product for row ${index + 1}`}
-                        >
-                          <SelectValue placeholder="Choose product" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {products.map((p) => (
-                            <SelectItem
-                              key={p.productId}
-                              value={p.productId}
-                              className="text-xs"
-                            >
-                              {p.name}
-                            </SelectItem>
-                          ))}
-                          <SelectItem value="__custom__" className="text-xs">
-                            Custom / Unlisted Product
-                          </SelectItem>
-                        </SelectContent>
-                      </Select>
-
-                      {isCustom && (
-                        <Input
-                          placeholder="Enter product name (e.g. Raw Patali Gur)"
-                          value={line.itemName}
-                          onChange={(e) =>
-                            updateLine(line.key, { itemName: e.target.value })
-                          }
-                          aria-label={`Custom product name for row ${index + 1}`}
-                          className="h-8 w-full text-xs bg-background"
-                        />
-                      )}
-                    </div>
-
-                    {/* Weight (kg), Rate (৳/kg), Amount, Remove */}
-                    <div className="grid grid-cols-12 gap-2.5 items-end">
-                      <div className="col-span-5 sm:col-span-4 space-y-1">
-                        <Label className="text-[11px] text-muted-foreground">
-                          Weight (kg) <span className="text-destructive">*</span>
-                        </Label>
-                        <div className="relative">
-                          <Input
-                            type="number"
-                            min="0.001"
-                            step="any"
-                            placeholder="0"
-                            value={line.quantity}
-                            onChange={(e) =>
-                              updateLine(line.key, { quantity: e.target.value })
-                            }
-                            aria-label={`Weight in kg for row ${index + 1}`}
-                            className="h-8 pr-8 text-right text-xs bg-background font-mono tabular-nums"
-                          />
-                          <span className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-[11px] font-medium text-muted-foreground">
-                            kg
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="col-span-7 sm:col-span-4 space-y-1">
-                        <Label className="text-[11px] text-muted-foreground">
-                          Rate (৳/kg) <span className="text-destructive">*</span>
-                        </Label>
-                        <Input
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          placeholder="0"
-                          value={line.unitPrice}
-                          onChange={(e) =>
-                            updateLine(line.key, { unitPrice: e.target.value })
-                          }
-                          aria-label={`Price per kg for row ${index + 1}`}
-                          className="h-8 text-right text-xs bg-background font-mono tabular-nums"
-                        />
-                      </div>
-
-                      <div className="col-span-10 sm:col-span-3 space-y-1">
-                        <Label className="text-[11px] text-muted-foreground">
-                          Amount
-                        </Label>
-                        <div className="h-8 flex items-center justify-end px-2.5 rounded-md border bg-muted/25 font-mono tabular-nums font-semibold text-foreground">
-                          {formatBDT(lineTotal, { decimals: lineTotal % 1 !== 0 ? 2 : 0 })}
-                        </div>
-                      </div>
-
-                      <div className="col-span-2 sm:col-span-1 flex justify-end">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8 text-muted-foreground hover:text-destructive"
-                          disabled={lines.length === 1}
-                          onClick={() =>
-                            setLines((prev) => prev.filter((l) => l.key !== line.key))
-                          }
-                          aria-label={`Remove row ${index + 1}`}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
-                    </div>
+                        + Quick add supplier
+                      </button>
+                    )}
                   </div>
-                );
-              })}
-            </div>
+                  <Select
+                    value={field.state.value}
+                    onValueChange={(v) => field.handleChange(v ?? "")}
+                  >
+                    <SelectTrigger
+                      id="pur-supplier"
+                      onBlur={field.handleBlur}
+                      aria-invalid={showErr || undefined}
+                      className="h-9 w-full min-w-0 text-xs"
+                    >
+                      <SelectValue placeholder="Choose supplier" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {suppliers.map((s) => (
+                        <SelectItem key={s.id} value={s.id} className="text-xs">
+                          {s.name} {!s.isActive && "(Inactive)"}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {showErr && <FormFieldError field={field} />}
+                </div>
+              );
+            }}
+          </form.Field>
 
-            {/* Weight & Subtotal footer bar */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-muted/25 px-3 py-2 text-xs">
-              <div className="inline-flex items-center gap-1.5 text-muted-foreground">
-                <Scale className="h-3.5 w-3.5 text-amber-700 dark:text-amber-400" />
-                <span>Total weight:</span>
-                <strong className="font-mono tabular-nums text-foreground">
-                  {totalWeightKg} kg
-                </strong>
+          <form.Field name="purchaseDate">
+            {(field) => {
+              const showErr =
+                (field.state.meta.isTouched || form.state.submissionAttempts > 0) &&
+                field.state.meta.errors.length > 0;
+              return (
+                <div className="space-y-1">
+                  <Label htmlFor="pur-date" className="text-xs">
+                    Purchase Date <span className="text-destructive">*</span>
+                  </Label>
+                  <Input
+                    id="pur-date"
+                    type="date"
+                    value={field.state.value}
+                    onChange={(e) => field.handleChange(e.target.value)}
+                    onBlur={field.handleBlur}
+                    aria-invalid={showErr || undefined}
+                    className="h-9 text-xs font-mono"
+                  />
+                  {showErr && <FormFieldError field={field} />}
+                </div>
+              );
+            }}
+          </form.Field>
+        </div>
+
+        {/* Weighbridge / Product Lines (TanStack Form Array Field) */}
+        <form.Field name="items" mode="array">
+          {(itemsField) => (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <Label className="text-xs font-medium">Products (Weight in kg)</Label>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 text-xs"
+                  onClick={() => {
+                    const seed = nextLineSeedRef.current++;
+                    itemsField.pushValue(emptyLine(seed));
+                  }}
+                >
+                  <Plus className="h-3.5 w-3.5 mr-1" aria-hidden="true" />
+                  Add Product
+                </Button>
               </div>
-              <div className="flex items-center gap-1.5 text-muted-foreground">
-                <span>Items subtotal:</span>
-                <strong className="font-mono tabular-nums text-foreground">
-                  {formatBDT(totals.subtotal, { decimals: totals.subtotal % 1 !== 0 ? 2 : 0 })}
-                </strong>
+
+              <div className="rounded-lg border border-border overflow-hidden bg-card">
+                <div className="divide-y divide-border/70">
+                  {itemsField.state.value.map((line, index) => {
+                    const lineTotal = roundMoney(
+                      (Number(line.quantity) || 0) * (Number(line.unitPrice) || 0)
+                    );
+
+                    return (
+                      <div key={line.key} className="p-3 space-y-2.5">
+                        <form.Field
+                          name={`items[${index}].productId`}
+                          listeners={{
+                            onChange: ({ value }) => {
+                              const found = products.find((p) => p.productId === value);
+                              form.setFieldValue(
+                                `items[${index}].itemName`,
+                                found?.name ?? ""
+                              );
+                            },
+                          }}
+                        >
+                          {(prodField) => {
+                            const showErr =
+                              (prodField.state.meta.isTouched ||
+                                form.state.submissionAttempts > 0) &&
+                              prodField.state.meta.errors.length > 0;
+                            return (
+                              <div className="space-y-1 min-w-0">
+                                <Label
+                                  htmlFor={`pur-item-${index}-product`}
+                                  className="text-[11px] text-muted-foreground"
+                                >
+                                  Product #{index + 1}{" "}
+                                  <span className="text-destructive">*</span>
+                                </Label>
+                                <Select
+                                  value={prodField.state.value}
+                                  onValueChange={(val) => prodField.handleChange(val ?? "")}
+                                >
+                                  <SelectTrigger
+                                    id={`pur-item-${index}-product`}
+                                    onBlur={prodField.handleBlur}
+                                    aria-invalid={showErr || undefined}
+                                    className="h-9 w-full min-w-0 text-xs bg-background"
+                                    aria-label={`Select product for row ${index + 1}`}
+                                  >
+                                    <SelectValue placeholder="Choose product" />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    {products.length === 0 ? (
+                                      <div className="px-2 py-2 text-xs text-muted-foreground">
+                                        No active main products found.
+                                      </div>
+                                    ) : (
+                                      products.map((p) => (
+                                        <SelectItem
+                                          key={p.productId}
+                                          value={p.productId}
+                                          className="text-xs"
+                                        >
+                                          {p.name}
+                                        </SelectItem>
+                                      ))
+                                    )}
+                                  </SelectContent>
+                                </Select>
+                                {showErr && <FormFieldError field={prodField} />}
+                              </div>
+                            );
+                          }}
+                        </form.Field>
+
+                        <div className="grid grid-cols-12 gap-2.5 items-start">
+                          <form.Field name={`items[${index}].quantity`}>
+                            {(qtyField) => {
+                              const showErr =
+                                (qtyField.state.meta.isTouched ||
+                                  form.state.submissionAttempts > 0) &&
+                                qtyField.state.meta.errors.length > 0;
+                              return (
+                                <div className="col-span-5 sm:col-span-4 space-y-1">
+                                  <Label
+                                    htmlFor={`pur-item-${index}-qty`}
+                                    className="text-[11px] text-muted-foreground"
+                                  >
+                                    Weight (kg){" "}
+                                    <span className="text-destructive">*</span>
+                                  </Label>
+                                  <div className="relative">
+                                    <Input
+                                      id={`pur-item-${index}-qty`}
+                                      type="number"
+                                      min="0.001"
+                                      step="any"
+                                      placeholder="0"
+                                      value={qtyField.state.value}
+                                      onChange={(e) => qtyField.handleChange(e.target.value)}
+                                      onBlur={qtyField.handleBlur}
+                                      aria-invalid={showErr || undefined}
+                                      aria-label={`Weight in kg for row ${index + 1}`}
+                                      className="h-9 pr-8 text-right text-xs bg-background font-mono tabular-nums"
+                                    />
+                                    <span className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-[11px] font-medium text-muted-foreground">
+                                      kg
+                                    </span>
+                                  </div>
+                                  {showErr && <FormFieldError field={qtyField} />}
+                                </div>
+                              );
+                            }}
+                          </form.Field>
+
+                          <form.Field name={`items[${index}].unitPrice`}>
+                            {(rateField) => {
+                              const showErr =
+                                (rateField.state.meta.isTouched ||
+                                  form.state.submissionAttempts > 0) &&
+                                rateField.state.meta.errors.length > 0;
+                              return (
+                                <div className="col-span-7 sm:col-span-4 space-y-1">
+                                  <Label
+                                    htmlFor={`pur-item-${index}-rate`}
+                                    className="text-[11px] text-muted-foreground"
+                                  >
+                                    Rate (৳/kg){" "}
+                                    <span className="text-destructive">*</span>
+                                  </Label>
+                                  <Input
+                                    id={`pur-item-${index}-rate`}
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    placeholder="0"
+                                    value={rateField.state.value}
+                                    onChange={(e) => rateField.handleChange(e.target.value)}
+                                    onBlur={rateField.handleBlur}
+                                    aria-invalid={showErr || undefined}
+                                    aria-label={`Price per kg for row ${index + 1}`}
+                                    className="h-9 text-right text-xs bg-background font-mono tabular-nums"
+                                  />
+                                  {showErr && <FormFieldError field={rateField} />}
+                                </div>
+                              );
+                            }}
+                          </form.Field>
+
+                          <div className="col-span-10 sm:col-span-3 space-y-1">
+                            <Label className="text-[11px] text-muted-foreground">
+                              Amount
+                            </Label>
+                            <div className="h-9 flex items-center justify-end px-2.5 rounded-md border bg-muted/25 font-mono tabular-nums font-semibold text-foreground">
+                              {formatBDT(lineTotal, {
+                                decimals: lineTotal % 1 !== 0 ? 2 : 0,
+                              })}
+                            </div>
+                          </div>
+
+                          <div className="col-span-2 sm:col-span-1 flex justify-end pt-5">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              className="h-9 w-9 text-muted-foreground hover:text-destructive"
+                              disabled={itemsField.state.value.length === 1}
+                              onClick={() => itemsField.removeValue(index)}
+                              aria-label={`Remove row ${index + 1}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </Button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Live Weight & Subtotal footer bar via form.Subscribe */}
+                <form.Subscribe selector={purchaseTotalsSelector}>
+                  {({ items, extraCharges, discountAmount }) => {
+                    const totalWeightKg = roundMoney(
+                      items.reduce(
+                        (sum, l) => sum + Math.max(0, Number(l.quantity) || 0),
+                        0
+                      )
+                    );
+                    const totals = computePurchaseTotals(
+                      items.map((l) => ({
+                        quantity: Number(l.quantity) || 0,
+                        unitPrice: Number(l.unitPrice) || 0,
+                      })),
+                      Number(extraCharges) || 0,
+                      Number(discountAmount) || 0
+                    );
+
+                    return (
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-muted/25 px-3 py-2 text-xs">
+                        <div className="inline-flex items-center gap-1.5 text-muted-foreground">
+                          <Scale
+                            className="h-3.5 w-3.5 text-amber-700 dark:text-amber-400"
+                            aria-hidden="true"
+                          />
+                          <span>Total weight:</span>
+                          <strong className="font-mono tabular-nums text-foreground">
+                            {totalWeightKg} kg
+                          </strong>
+                        </div>
+                        <div className="flex items-center gap-1.5 text-muted-foreground">
+                          <span>Items subtotal:</span>
+                          <strong className="font-mono tabular-nums text-foreground">
+                            {formatBDT(totals.subtotal, {
+                              decimals: totals.subtotal % 1 !== 0 ? 2 : 0,
+                            })}
+                          </strong>
+                        </div>
+                      </div>
+                    );
+                  }}
+                </form.Subscribe>
               </div>
             </div>
-          </div>
-        </div>
+          )}
+        </form.Field>
 
         {/* Adjustments & Payable Total */}
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3 rounded-lg border bg-muted/15 p-3">
-          <div className="space-y-1">
-            <Label htmlFor="pur-extra" className="text-xs">
-              Extra / Transport (৳)
-            </Label>
-            <Input
-              id="pur-extra"
-              type="number"
-              min="0"
-              step="0.01"
-              value={extraCharges}
-              onChange={(e) => setExtraCharges(e.target.value)}
-              className="h-8 text-xs font-mono tabular-nums bg-background"
-            />
-          </div>
+          <form.Field name="extraCharges">
+            {(field) => {
+              const showErr =
+                (field.state.meta.isTouched || form.state.submissionAttempts > 0) &&
+                field.state.meta.errors.length > 0;
+              return (
+                <div className="space-y-1">
+                  <Label htmlFor="pur-extra" className="text-xs">
+                    Extra / Transport (৳)
+                  </Label>
+                  <Input
+                    id="pur-extra"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={field.state.value}
+                    onChange={(e) => field.handleChange(e.target.value)}
+                    onBlur={field.handleBlur}
+                    aria-invalid={showErr || undefined}
+                    className="h-9 text-xs font-mono tabular-nums bg-background"
+                  />
+                  {showErr && <FormFieldError field={field} />}
+                </div>
+              );
+            }}
+          </form.Field>
 
-          <div className="space-y-1">
-            <Label htmlFor="pur-discount" className="text-xs">
-              Discount (৳)
-            </Label>
-            <Input
-              id="pur-discount"
-              type="number"
-              min="0"
-              step="0.01"
-              value={discountAmount}
-              onChange={(e) => setDiscountAmount(e.target.value)}
-              className="h-8 text-xs font-mono tabular-nums bg-background"
-            />
-          </div>
+          <form.Field name="discountAmount">
+            {(field) => {
+              const showErr =
+                (field.state.meta.isTouched || form.state.submissionAttempts > 0) &&
+                field.state.meta.errors.length > 0;
+              return (
+                <div className="space-y-1">
+                  <Label htmlFor="pur-discount" className="text-xs">
+                    Discount (৳)
+                  </Label>
+                  <Input
+                    id="pur-discount"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={field.state.value}
+                    onChange={(e) => field.handleChange(e.target.value)}
+                    onBlur={field.handleBlur}
+                    aria-invalid={showErr || undefined}
+                    className="h-9 text-xs font-mono tabular-nums bg-background"
+                  />
+                  {showErr && <FormFieldError field={field} />}
+                </div>
+              );
+            }}
+          </form.Field>
 
-          <div className="col-span-2 sm:col-span-1 space-y-1">
-            <Label className="text-xs">Total Payable</Label>
-            <div className="h-8 flex items-center justify-between px-2.5 rounded-md border border-amber-700/30 bg-amber-500/10 font-mono tabular-nums font-bold text-sm text-amber-900 dark:text-amber-300">
-              <span>Total</span>
-              <span>
-                {formatBDT(totals.totalAmount, { decimals: totals.totalAmount % 1 !== 0 ? 2 : 0 })}
-              </span>
-            </div>
-            {!totals.isDiscountValid && (
-              <p className="text-[11px] text-destructive">Discount exceeds total.</p>
-            )}
-          </div>
+          <form.Subscribe selector={purchaseTotalsSelector}>
+            {({ items, extraCharges, discountAmount }) => {
+              const totals = computePurchaseTotals(
+                items.map((l) => ({
+                  quantity: Number(l.quantity) || 0,
+                  unitPrice: Number(l.unitPrice) || 0,
+                })),
+                Number(extraCharges) || 0,
+                Number(discountAmount) || 0
+              );
+              return (
+                <div className="col-span-2 sm:col-span-1 space-y-1">
+                  <Label className="text-xs">Total Payable</Label>
+                  <div className="h-9 flex items-center justify-between px-2.5 rounded-md border border-amber-700/30 bg-amber-500/10 font-mono tabular-nums font-bold text-sm text-amber-900 dark:text-amber-300">
+                    <span>Total</span>
+                    <span>
+                      {formatBDT(totals.totalAmount, {
+                        decimals: totals.totalAmount % 1 !== 0 ? 2 : 0,
+                      })}
+                    </span>
+                  </div>
+                </div>
+              );
+            }}
+          </form.Subscribe>
         </div>
 
         {!purchase && (
-          <div className="space-y-1 rounded-lg border border-emerald-600/20 bg-emerald-500/5 p-3">
-            <div className="flex items-center justify-between">
-              <Label htmlFor="pur-paid-now" className="text-xs">
-                Cash Paid Now (৳, Optional)
-              </Label>
-              {totals.totalAmount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setPaidNowAmount(String(totals.totalAmount))}
-                  className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
-                >
-                  Pay Full ({formatBDT(totals.totalAmount)})
-                </button>
-              )}
-            </div>
-            <Input
-              id="pur-paid-now"
-              type="number"
-              min="0"
-              step="0.01"
-              placeholder="0 (leave blank if unpaid / on credit)"
-              value={paidNowAmount}
-              onChange={(e) => setPaidNowAmount(e.target.value)}
-              className="h-8 text-xs font-mono tabular-nums bg-background"
-            />
-          </div>
+          <form.Field name="paidNowAmount">
+            {(field) => {
+              const showErr =
+                (field.state.meta.isTouched || form.state.submissionAttempts > 0) &&
+                field.state.meta.errors.length > 0;
+              return (
+                <div className="space-y-1 rounded-lg border border-emerald-600/20 bg-emerald-500/5 p-3">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="pur-paid-now" className="text-xs">
+                      Cash Paid Now (৳, Optional)
+                    </Label>
+                    <form.Subscribe selector={purchaseTotalsSelector}>
+                      {({ items, extraCharges, discountAmount }) => {
+                        const totals = computePurchaseTotals(
+                          items.map((l) => ({
+                            quantity: Number(l.quantity) || 0,
+                            unitPrice: Number(l.unitPrice) || 0,
+                          })),
+                          Number(extraCharges) || 0,
+                          Number(discountAmount) || 0
+                        );
+                        if (totals.totalAmount <= 0) return null;
+                        return (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              form.setFieldValue("paidNowAmount", String(totals.totalAmount))
+                            }
+                            className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                          >
+                            Pay Full ({formatBDT(totals.totalAmount)})
+                          </button>
+                        );
+                      }}
+                    </form.Subscribe>
+                  </div>
+                  <Input
+                    id="pur-paid-now"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="0 (leave blank if unpaid / on credit)"
+                    value={field.state.value}
+                    onChange={(e) => field.handleChange(e.target.value)}
+                    onBlur={field.handleBlur}
+                    aria-invalid={showErr || undefined}
+                    className="h-9 text-xs font-mono tabular-nums bg-background"
+                  />
+                  {showErr && <FormFieldError field={field} />}
+                </div>
+              );
+            }}
+          </form.Field>
         )}
 
-        <div className="space-y-1">
-          <Label htmlFor="pur-notes" className="text-xs">
-            Notes / মন্তব্য
-          </Label>
-          <Textarea
-            id="pur-notes"
-            rows={2}
-            placeholder="Delivery vehicle, quality notes, or verbal agreement..."
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            className="text-xs resize-none"
-          />
-        </div>
+        <form.Field name="notes">
+          {(field) => {
+            const showErr =
+              (field.state.meta.isTouched || form.state.submissionAttempts > 0) &&
+              field.state.meta.errors.length > 0;
+            return (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="pur-notes" className="text-xs">
+                    Notes / মন্তব্য
+                  </Label>
+                  <span className="text-[11px] font-mono tabular-nums text-muted-foreground">
+                    {field.state.value.length}/2000
+                  </span>
+                </div>
+                <Textarea
+                  id="pur-notes"
+                  rows={2}
+                  placeholder="Delivery vehicle, quality notes, or verbal agreement..."
+                  value={field.state.value}
+                  onChange={(e) => field.handleChange(e.target.value)}
+                  onBlur={field.handleBlur}
+                  aria-invalid={showErr || undefined}
+                  className="text-xs resize-none"
+                />
+                {showErr && <FormFieldError field={field} />}
+              </div>
+            );
+          }}
+        </form.Field>
       </div>
 
-      <DialogFooter>
-        <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={isPending}>
-          Cancel
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          onClick={handleSubmit}
-          disabled={isPending || !totals.isDiscountValid}
-          className="bg-amber-700 hover:bg-amber-800 text-white"
+      <DialogFooter className="flex-wrap gap-2 sm:justify-between">
+        <form.Subscribe
+          selector={(state) => ({
+            isDirty: state.isDirty,
+            isSubmitting: state.isSubmitting,
+          })}
         >
-          {isPending && <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />}
-          {purchase ? "Save Changes" : "Record Purchase"}
-        </Button>
+          {({ isDirty, isSubmitting }) => {
+            const busy = isSubmitting || saveMutation.isPending;
+            return (
+              <>
+                <div>
+                  {isDirty && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => form.reset()}
+                      disabled={busy}
+                      className="text-xs text-muted-foreground"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
+                      Reset
+                    </Button>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 ml-auto">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={onClose}
+                    disabled={busy}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={busy}
+                    className="bg-amber-700 hover:bg-amber-800 text-white"
+                  >
+                    {busy && (
+                      <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" aria-hidden="true" />
+                    )}
+                    {purchase ? "Save Changes" : "Record Purchase"}
+                  </Button>
+                </div>
+              </>
+            );
+          }}
+        </form.Subscribe>
       </DialogFooter>
-    </>
+    </form>
   );
 }

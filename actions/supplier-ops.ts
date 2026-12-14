@@ -168,7 +168,7 @@ export async function getSupplierHubDataAction(): Promise<{
       };
     }
 
-    const [balRes, purRes, payRes, prodRes] = await Promise.all([
+    const [balRes, purRes, payRes, prodRes, nonComboVarRes] = await Promise.all([
       supabase.from("supplier_balances").select("*"),
       supabase
         .from("supplier_purchases")
@@ -197,12 +197,18 @@ export async function getSupplierHubDataAction(): Promise<{
         .select("id, name")
         .eq("status", "active")
         .order("name", { ascending: true }),
+      supabase
+        .from("product_variants")
+        .select("product_id")
+        .eq("is_active", true)
+        .eq("is_combo", false),
     ]);
 
     if (balRes.error) throw balRes.error;
     if (purRes.error) throw purRes.error;
     if (payRes.error) throw payRes.error;
     if (prodRes.error) throw prodRes.error;
+    if (nonComboVarRes.error) throw nonComboVarRes.error;
 
     const supplierNameMap = new Map<string, string>();
     (rawSuppliers || []).forEach((s) => supplierNameMap.set(s.id, s.name));
@@ -328,10 +334,13 @@ export async function getSupplierHubDataAction(): Promise<{
       createdAt: pay.created_at,
     }));
 
-    const products: CatalogProductOption[] = (prodRes.data || []).map((p) => ({
-      productId: p.id,
-      name: p.name,
-    }));
+    const mainProductIds = new Set((nonComboVarRes.data || []).map((v) => v.product_id));
+    const products: CatalogProductOption[] = (prodRes.data || [])
+      .filter((p) => mainProductIds.has(p.id))
+      .map((p) => ({
+        productId: p.id,
+        name: p.name,
+      }));
 
     return {
       success: true,
@@ -418,7 +427,7 @@ export async function upsertSupplierAction(payload: {
 }
 
 export interface SavePurchaseLineInput {
-  productId?: string | null;
+  productId: string;
   itemName: string;
   quantity: number;
   unitPrice: number;
@@ -458,14 +467,14 @@ export async function saveSupplierPurchaseAction(payload: {
     }));
 
     for (const it of cleanItems) {
-      if (!it.itemName || it.itemName.length > 200) {
-        return { ok: false, message: "Every item needs a valid product name." };
+      if (!it.productId) {
+        return { ok: false, message: "Select a valid main product for every row." };
       }
       if (!Number.isFinite(it.quantity) || it.quantity <= 0) {
-        return { ok: false, message: `Quantity for "${it.itemName}" must be greater than zero.` };
+        return { ok: false, message: `Quantity for "${it.itemName || "selected product"}" must be greater than zero.` };
       }
       if (!Number.isFinite(it.unitPrice) || it.unitPrice < 0) {
-        return { ok: false, message: `Unit price for "${it.itemName}" cannot be negative.` };
+        return { ok: false, message: `Unit price for "${it.itemName || "selected product"}" cannot be negative.` };
       }
     }
 
@@ -478,6 +487,50 @@ export async function saveSupplierPurchaseAction(payload: {
       return { ok: false, message: "Discount cannot be negative." };
     }
 
+    const supabase = getSupabaseAdmin();
+    const actorId = getActorUuid(session);
+
+    // Verify all selected products are active main products (at least one active non-combo variant)
+    const requestedProductIds = Array.from(new Set(cleanItems.map((it) => it.productId!)));
+    const [{ data: validProducts, error: vpErr }, { data: mainVariants, error: mvErr }] =
+      await Promise.all([
+        supabase
+          .from("products")
+          .select("id, name")
+          .eq("status", "active")
+          .in("id", requestedProductIds),
+        supabase
+          .from("product_variants")
+          .select("id, product_id, is_default, sort_order")
+          .in("product_id", requestedProductIds)
+          .eq("is_active", true)
+          .eq("is_combo", false)
+          .order("is_default", { ascending: false })
+          .order("sort_order", { ascending: true }),
+      ]);
+
+    if (vpErr) return { ok: false, message: mapDatabaseError(vpErr).message };
+    if (mvErr) return { ok: false, message: mapDatabaseError(mvErr).message };
+
+    const productById = new Map((validProducts || []).map((p) => [p.id, p]));
+    const baseVariantByProductId = new Map<string, string>();
+    for (const v of mainVariants || []) {
+      if (!baseVariantByProductId.has(v.product_id)) {
+        baseVariantByProductId.set(v.product_id, v.id);
+      }
+    }
+
+    for (const it of cleanItems) {
+      const prod = productById.get(it.productId!);
+      if (!prod || !baseVariantByProductId.has(it.productId!)) {
+        return {
+          ok: false,
+          message: `"${it.itemName || "Selected item"}" is not an active main product.`,
+        };
+      }
+      it.itemName = prod.name;
+    }
+
     const totals = computePurchaseTotals(cleanItems, extraCharges, discountAmount);
     if (!totals.isDiscountValid) {
       return { ok: false, message: "Discount cannot exceed subtotal plus extra charges." };
@@ -487,9 +540,6 @@ export async function saveSupplierPurchaseAction(payload: {
     if (!Number.isFinite(paidNowAmount) || paidNowAmount < 0) {
       return { ok: false, message: "Cash paid amount cannot be negative." };
     }
-
-    const supabase = getSupabaseAdmin();
-    const actorId = getActorUuid(session);
 
     if (payload.id) {
       if (!isValidUuid(payload.id)) return { ok: false, message: "Invalid purchase ID." };
@@ -581,24 +631,14 @@ export async function saveSupplierPurchaseAction(payload: {
       let variantId: string | null = null;
 
       if (it.productId && warehouseId) {
-        // Resolve base stock variant for this product
-        const { data: baseVar } = await supabase
-          .from("product_variants")
-          .select("id")
-          .eq("product_id", it.productId)
-          .eq("is_active", true)
-          .order("is_default", { ascending: false })
-          .order("sort_order", { ascending: true })
-          .limit(1)
-          .maybeSingle();
-
-        if (baseVar?.id) {
-          variantId = baseVar.id;
+        const resolvedVariantId = baseVariantByProductId.get(it.productId);
+        if (resolvedVariantId) {
+          variantId = resolvedVariantId;
           // Create stock movement in bulk KG
           const { data: sm, error: smErr } = await supabase
             .from("stock_movements")
             .insert({
-              variant_id: baseVar.id,
+              variant_id: resolvedVariantId,
               warehouse_id: warehouseId,
               movement_type: "purchase",
               quantity_delta: it.quantity,
