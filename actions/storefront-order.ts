@@ -25,6 +25,7 @@ export interface StorefrontOrderItem {
 
 export interface StorefrontOrderPayload {
   orderId?: string; // Database UUID of existing draft order to update
+  draftToken?: string; // Client-generated UUID correlating concurrent draft saves & final submit
   status?: "incomplete_order" | "pending"; // Default: "pending" on submission, "incomplete_order" on auto-save
   customerName?: string;
   customerPhone: string;
@@ -292,13 +293,13 @@ function resolveAuthoritativeItemPrice(
   };
 }
 
-// 2. Per-phone concurrency lock: prevents simultaneous background sync & submit races
-const activePhoneLocks = new Map<string, Promise<any>>();
+// 2. Per-draft/phone concurrency lock: prevents simultaneous background sync & submit races
+const activeOrderLocks = new Map<string, Promise<any>>();
 
-async function withPhoneLock<T>(phone: string, fn: () => Promise<T>): Promise<T> {
-  while (activePhoneLocks.has(phone)) {
+async function withOrderLock<T>(lockKey: string, fn: () => Promise<T>): Promise<T> {
+  while (activeOrderLocks.has(lockKey)) {
     try {
-      await activePhoneLocks.get(phone);
+      await activeOrderLocks.get(lockKey);
     } catch {
       // Safe ignore previous error and continue
     }
@@ -308,12 +309,12 @@ async function withPhoneLock<T>(phone: string, fn: () => Promise<T>): Promise<T>
   const lockPromise = new Promise<void>((resolve) => {
     resolveLock = resolve;
   });
-  activePhoneLocks.set(phone, lockPromise);
+  activeOrderLocks.set(lockKey, lockPromise);
 
   try {
     return await fn();
   } finally {
-    activePhoneLocks.delete(phone);
+    activeOrderLocks.delete(lockKey);
     resolveLock!();
   }
 }
@@ -373,7 +374,11 @@ export async function placeStorefrontOrderAction(
     };
   }
 
-  return withPhoneLock(normalizedPhone, () =>
+  const validDraftToken =
+    payload.draftToken && isValidUuid(payload.draftToken) ? payload.draftToken : null;
+  const lockKey = validDraftToken ? `draft:${validDraftToken}` : `phone:${normalizedPhone}`;
+
+  return withOrderLock(lockKey, () =>
     tracer.startActiveSpan("order.placeStorefrontOrder", async (span): Promise<StorefrontOrderResult> => {
       try {
         const targetStatus: "incomplete_order" | "pending" = payload.status || "pending";
@@ -479,11 +484,18 @@ export async function placeStorefrontOrderAction(
       if (payload.orderId && isValidUuid(payload.orderId)) {
         const { data: orderOwner } = await client
           .from("orders")
-          .select("customer_phone, status")
+          .select("customer_phone, status, draft_token")
           .eq("id", payload.orderId)
           .maybeSingle();
 
-        if (orderOwner && orderOwner.customer_phone === normalizedPhone) {
+        const phoneMatches = orderOwner && orderOwner.customer_phone === normalizedPhone;
+        const draftTokenMatchesIncomplete =
+          orderOwner &&
+          validDraftToken &&
+          orderOwner.draft_token === validDraftToken &&
+          orderOwner.status === "incomplete_order";
+
+        if (phoneMatches || draftTokenMatchesIncomplete) {
           validatedOrderId = payload.orderId;
           if (orderOwner.status === "incomplete_order") {
             wasIncompleteDraft = true;
@@ -493,7 +505,7 @@ export async function placeStorefrontOrderAction(
           validatedOrderId = null;
         } else {
           console.warn(
-            `[Storefront Order] Order ID ${payload.orderId} does not match customer phone. Discarding orderId.`
+            `[Storefront Order] Order ID ${payload.orderId} does not match customer phone or draft token. Discarding orderId.`
           );
           validatedOrderId = null;
         }
@@ -525,6 +537,7 @@ export async function placeStorefrontOrderAction(
             targetStatus === "pending" && hasItems && hasDeliveryZone
               ? (payload.expectedShippingTotal ?? baseShippingFee)
               : null,
+          p_draft_token: validDraftToken,
           p_items: resolvedItems.map((item) => ({
             product_id: item.productId,
             product_name: item.productName || "খেজুরের খাঁটি গুড়",
@@ -538,49 +551,59 @@ export async function placeStorefrontOrderAction(
         const { data: rpcData, error: rpcErr } = await client.rpc("process_storefront_order", rpcPayload);
 
         if (!rpcErr && rpcData?.success) {
+          const isIgnoredLateDraft =
+            Boolean(rpcData.ignored_late_draft) ||
+            (targetStatus === "incomplete_order" && rpcData.status === "pending");
+
           // Persist meta_tracking atomically in order's attribution without clobbering existing fields
           let resolvedPublicToken: string | undefined = rpcData.public_token || undefined;
-          try {
-            if (!resolvedPublicToken) {
-              const { data: currentOrderRow } = await client
-                .from("orders")
-                .select("public_token")
-                .eq("id", rpcData.order_id)
-                .maybeSingle();
+          if (!isIgnoredLateDraft) {
+            try {
+              if (!resolvedPublicToken && rpcData.order_id && rpcData.phone === normalizedPhone) {
+                const { data: currentOrderRow } = await client
+                  .from("orders")
+                  .select("public_token")
+                  .eq("id", rpcData.order_id)
+                  .maybeSingle();
 
-              if (currentOrderRow?.public_token) {
-                resolvedPublicToken = currentOrderRow.public_token;
+                if (currentOrderRow?.public_token) {
+                  resolvedPublicToken = currentOrderRow.public_token;
+                }
               }
-            }
 
-            const nonNullMetaPatch: Record<string, unknown> = {};
-            for (const [k, v] of Object.entries(metaTracking)) {
-              if (v !== null && v !== undefined) {
-                nonNullMetaPatch[k] = v;
+              const nonNullMetaPatch: Record<string, unknown> = {};
+              for (const [k, v] of Object.entries(metaTracking)) {
+                if (v !== null && v !== undefined) {
+                  nonNullMetaPatch[k] = v;
+                }
               }
-            }
 
-            const mergeRes = await mergeOrderAttribution({
-              orderId: rpcData.order_id,
-              metaTracking: nonNullMetaPatch,
-              client,
-            });
-            if (!mergeRes.success) {
-              console.warn("[Storefront Order] Failed to merge meta_tracking:", mergeRes.error);
+              const mergeRes = await mergeOrderAttribution({
+                orderId: rpcData.order_id,
+                metaTracking: nonNullMetaPatch,
+                client,
+              });
+              if (!mergeRes.success) {
+                console.warn("[Storefront Order] Failed to merge meta_tracking:", mergeRes.error);
+              }
+            } catch (attrErr) {
+              console.warn("[Storefront Order] Failed to update attribution with meta_tracking:", attrErr);
             }
-          } catch (attrErr) {
-            console.warn("[Storefront Order] Failed to update attribution with meta_tracking:", attrErr);
           }
 
           // Trigger Outbox Background Notification Job (Inngest event with transactional guarantee)
-          if (rpcData.status === "pending" || rpcData.status === "confirmed") {
+          if (
+            !isIgnoredLateDraft &&
+            targetStatus === "pending" &&
+            (rpcData.status === "pending" || rpcData.status === "confirmed")
+          ) {
             try {
               revalidateTag("live-stock-stats", "max");
             } catch {
               // revalidateTag throws outside Next.js request lifecycle (e.g. unit tests)
             }
             // Resolve any prior incomplete order in-app notification if this was converted from a draft
-            if (wasIncompleteDraft) {
+            if (wasIncompleteDraft || rpcData.was_incomplete_upgraded) {
               resolveIncompleteOrderNotification(rpcData.order_id, rpcData.order_number).catch(() => {});
             }
 
@@ -592,6 +615,7 @@ export async function placeStorefrontOrderAction(
               payload: {
                 orderId: rpcData.order_id,
                 orderNumber: rpcData.order_number,
+                draftToken: validDraftToken || undefined,
                 customerName:
                   rpcData.customer_name && rpcData.customer_name !== "Customer"
                     ? rpcData.customer_name
@@ -623,7 +647,7 @@ export async function placeStorefrontOrderAction(
             }).catch((outboxErr) => {
               console.warn("[Storefront Order] Background Outbox enqueue error (RPC):", outboxErr);
             });
-          } else if (rpcData.status === "incomplete_order") {
+          } else if (!isIgnoredLateDraft && targetStatus === "incomplete_order" && rpcData.status === "incomplete_order") {
             // Transactional Outbox for incomplete draft order / abandoned lead.
             // Timestamp in key ensures subsequent draft edits enqueue fresh events so Inngest resets the 5-min inactivity timer.
             enqueueAndDispatch({
@@ -720,6 +744,8 @@ export async function placeStorefrontOrderAction(
         id: string;
         order_number: string;
         public_token?: string | null;
+        draft_token?: string | null;
+        customer_phone?: string | null;
         status: string;
         customer_name?: string | null;
         customer_note?: string | null;
@@ -732,13 +758,97 @@ export async function placeStorefrontOrderAction(
 
       let wasPending = false;
       let wasIncomplete = false;
+      let effectiveDraftToken: string | null = validDraftToken;
 
-      if (targetStatus === "pending") {
-        // Reuse an existing pending or incomplete order ONLY when its ID has been ownership-validated
-        if (validatedOrderId) {
+      const buildPendingNoOpResult = (foundOrder: NonNullable<typeof existingOrder>, includePii: boolean): StorefrontOrderResult => {
+        if (!includePii) {
+          return {
+            success: true,
+            orderId: foundOrder.id,
+            orderNumber: foundOrder.order_number,
+            status: "pending",
+            eventId: payload.eventId,
+          };
+        }
+
+        const shippingAddr =
+          typeof foundOrder.shipping_address === "object" && foundOrder.shipping_address !== null
+            ? (foundOrder.shipping_address as Record<string, any>)
+            : typeof foundOrder.shipping_address === "string"
+            ? (() => {
+                try {
+                  return JSON.parse(foundOrder.shipping_address);
+                } catch {
+                  return null;
+                }
+              })()
+            : null;
+
+        const rawZone = shippingAddr?.delivery_zone || shippingAddr?.zone;
+        const savedDeliveryZone: "inside_dhaka" | "outside_dhaka" | undefined =
+          rawZone === "inside_dhaka" || rawZone === "outside_dhaka" ? rawZone : undefined;
+
+        return {
+          success: true,
+          orderId: foundOrder.id,
+          orderNumber: foundOrder.order_number,
+          publicToken: foundOrder.public_token || undefined,
+          status: "pending",
+          grandTotal: Number(foundOrder.grand_total) || 0,
+          subtotal: Number(foundOrder.subtotal) || 0,
+          shippingTotal: Number(foundOrder.shipping_total) || 0,
+          customerName:
+            foundOrder.customer_name && foundOrder.customer_name !== "Customer"
+              ? foundOrder.customer_name
+              : undefined,
+          phone: normalizedPhone,
+          deliveryZone: savedDeliveryZone,
+          eventId: payload.eventId,
+        };
+      };
+
+      // 1. Try correlating by client session draft_token first (prevents concurrent draft/pending split)
+      if (validDraftToken) {
+        const { data: foundByDraftToken } = await client
+          .from("orders")
+          .select("id, order_number, public_token, draft_token, customer_phone, status, customer_name, customer_note, shipping_address, shipping_method_name, shipping_total, subtotal, grand_total")
+          .eq("draft_token", validDraftToken)
+          .maybeSingle();
+
+        if (foundByDraftToken) {
+          if (foundByDraftToken.status === "incomplete_order") {
+            existingOrder = foundByDraftToken;
+            wasIncomplete = true;
+          } else if (foundByDraftToken.status === "pending") {
+            if (targetStatus === "incomplete_order") {
+              return buildPendingNoOpResult(
+                foundByDraftToken,
+                foundByDraftToken.customer_phone === normalizedPhone
+              );
+            }
+            if (foundByDraftToken.customer_phone === normalizedPhone) {
+              existingOrder = foundByDraftToken;
+              wasPending = true;
+            } else {
+              // Do not overwrite another phone's pending order; create a fresh order without token collision
+              effectiveDraftToken = null;
+            }
+          } else {
+            // Already confirmed/shipped/delivered/cancelled/returned
+            if (targetStatus === "incomplete_order") {
+              return buildPendingNoOpResult(foundByDraftToken, false);
+            }
+            effectiveDraftToken = null;
+          }
+        }
+      }
+
+      // 2. Fallback: Reuse an existing pending or incomplete order ONLY when its ID has been ownership-validated
+      if (!existingOrder && validatedOrderId) {
+        if (targetStatus === "pending") {
           const { data: foundById } = await client
             .from("orders")
-            .select("id, order_number, public_token, status, customer_name, customer_note, shipping_address, shipping_method_name, shipping_total, subtotal, grand_total")
+            .select("id, order_number, public_token, draft_token, customer_phone, status, customer_name, customer_note, shipping_address, shipping_method_name, shipping_total, subtotal, grand_total")
             .eq("id", validatedOrderId)
             .eq("customer_phone", normalizedPhone)
             .in("status", ["pending", "incomplete_order"])
@@ -749,64 +859,23 @@ export async function placeStorefrontOrderAction(
             if (foundById.status === "pending") wasPending = true;
             if (foundById.status === "incomplete_order") wasIncomplete = true;
           }
-        }
-      } else {
-        // targetStatus === "incomplete_order"
-        // Require established ownership proof (validatedOrderId) before reading or updating an existing draft
-        if (validatedOrderId) {
+        } else {
+          // targetStatus === "incomplete_order"
           const { data: foundById } = await client
             .from("orders")
-            .select("id, order_number, public_token, status, customer_name, customer_note, shipping_address, shipping_method_name, shipping_total, subtotal, grand_total")
+            .select("id, order_number, public_token, draft_token, customer_phone, status, customer_name, customer_note, shipping_address, shipping_method_name, shipping_total, subtotal, grand_total")
             .eq("id", validatedOrderId)
             .eq("customer_phone", normalizedPhone)
             .maybeSingle();
 
           if (foundById) {
             if (foundById.status === "pending") {
-              // Do not allow background draft autosave to downgrade or mutate an already-submitted pending order
-              const shippingAddr =
-                typeof foundById.shipping_address === "object" && foundById.shipping_address !== null
-                  ? (foundById.shipping_address as Record<string, any>)
-                  : typeof foundById.shipping_address === "string"
-                  ? (() => {
-                      try {
-                        return JSON.parse(foundById.shipping_address);
-                      } catch {
-                        return null;
-                      }
-                    })()
-                  : null;
-
-              const rawZone = shippingAddr?.delivery_zone || shippingAddr?.zone;
-              const savedDeliveryZone: "inside_dhaka" | "outside_dhaka" | undefined =
-                rawZone === "inside_dhaka" || rawZone === "outside_dhaka"
-                  ? rawZone
-                  : undefined;
-
-              return {
-                success: true,
-                orderId: foundById.id,
-                orderNumber: foundById.order_number,
-                publicToken: foundById.public_token || undefined,
-                status: "pending",
-                grandTotal: Number(foundById.grand_total) || 0,
-                subtotal: Number(foundById.subtotal) || 0,
-                shippingTotal: Number(foundById.shipping_total) || 0,
-                customerName:
-                  foundById.customer_name && foundById.customer_name !== "Customer"
-                    ? foundById.customer_name
-                    : undefined,
-                phone: normalizedPhone,
-                deliveryZone: savedDeliveryZone,
-                eventId: payload.eventId,
-              };
+              return buildPendingNoOpResult(foundById, true);
             }
             existingOrder = foundById;
             if (foundById.status === "incomplete_order") wasIncomplete = true;
           }
         }
-        // If not matched by validatedOrderId, do not select an existing draft by phone alone;
-        // a separate order will be created instead to preserve privacy and allow multiple orders per phone.
       }
 
       // Rule 3: If found order is already confirmed/shipped/delivered/etc., do not overwrite it. Treat as fresh order.
@@ -922,10 +991,12 @@ export async function placeStorefrontOrderAction(
       if (existingOrder) {
         orderDbId = existingOrder.id;
         orderNumber = existingOrder.order_number;
-        // Only return publicToken if the order was validated by ID (do not return token for phone-only matches)
-        publicToken = validatedOrderId && existingOrder.id === validatedOrderId
-          ? existingOrder.public_token || undefined
-          : undefined;
+        // Only return publicToken if the order was validated by ID or correlated by draftToken
+        publicToken =
+          ((validatedOrderId && existingOrder.id === validatedOrderId) ||
+            (validDraftToken && existingOrder.draft_token === validDraftToken))
+            ? existingOrder.public_token || undefined
+            : undefined;
         const previousStatus = existingOrder.status;
 
         const updatePayload: Record<string, any> = {
@@ -941,6 +1012,8 @@ export async function placeStorefrontOrderAction(
           discount_total: cleanDiscountTotal,
           grand_total: cleanGrandTotal,
           customer_note: resolvedCustomerNote,
+          ...(effectiveDraftToken && !existingOrder.draft_token ? { draft_token: effectiveDraftToken } : {}),
+          ...(wasIncomplete && finalStatus === "pending" ? { placed_at: new Date().toISOString() } : {}),
           updated_at: new Date().toISOString(),
         };
 
@@ -1003,6 +1076,7 @@ export async function placeStorefrontOrderAction(
           advance_paid: 0,
           amount_paid: 0,
           customer_note: resolvedCustomerNote,
+          ...(effectiveDraftToken ? { draft_token: effectiveDraftToken } : {}),
           attribution: {
             source: "direct_storefront_web",
             client_timestamp: new Date().toISOString(),
@@ -1206,6 +1280,7 @@ export async function placeStorefrontOrderAction(
           payload: {
             orderId: orderDbId,
             orderNumber: orderNumber,
+            draftToken: effectiveDraftToken || undefined,
             customerName: resolvedCustomerName || undefined,
             customerPhone: normalizedPhone,
             deliveryZone: payload.deliveryZone,
@@ -1314,22 +1389,37 @@ export async function placeStorefrontOrderAction(
 export async function syncStorefrontIncompleteOrderAction(
   payload: Omit<StorefrontOrderPayload, "status">
 ): Promise<StorefrontOrderResult> {
-  try {
-    const rawPhone = payload.customerPhone ? String(payload.customerPhone).trim() : "";
-    const normalizedPhone = normalizeBdPhone(rawPhone);
+  const rawPhone = payload.customerPhone ? String(payload.customerPhone).trim() : "";
+  const normalizedPhone = normalizeBdPhone(rawPhone);
+  const validDraftToken =
+    payload.draftToken && isValidUuid(payload.draftToken) ? payload.draftToken : undefined;
 
+  try {
     let validatedOrderId: string | undefined = undefined;
 
     if (payload.orderId && isValidUuid(payload.orderId) && normalizedPhone) {
       const client = getSupabaseAdmin();
       const { data: owner, error: ownerErr } = await client
         .from("orders")
-        .select("customer_phone")
+        .select("customer_phone, status, draft_token")
         .eq("id", payload.orderId)
         .maybeSingle();
 
-      if (!ownerErr && owner && owner.customer_phone === normalizedPhone) {
-        validatedOrderId = payload.orderId;
+      if (!ownerErr && owner) {
+        if (owner.status && owner.status !== "incomplete_order") {
+          // Order already submitted or finalized; never enqueue a draft autosave
+          return {
+            success: true,
+            orderId: payload.orderId,
+            status: "pending",
+          };
+        }
+
+        const phoneMatches = owner.customer_phone === normalizedPhone;
+        const tokenMatches = Boolean(validDraftToken && owner.draft_token === validDraftToken);
+        if (phoneMatches || tokenMatches) {
+          validatedOrderId = payload.orderId;
+        }
       }
     }
 
@@ -1339,6 +1429,7 @@ export async function syncStorefrontIncompleteOrderAction(
       return await placeStorefrontOrderAction({
         ...payload,
         orderId: undefined,
+        draftToken: validDraftToken,
         status: "incomplete_order",
       });
     }
@@ -1348,6 +1439,7 @@ export async function syncStorefrontIncompleteOrderAction(
       name: "order.draft.autosave",
       data: {
         orderId: validatedOrderId,
+        draftToken: validDraftToken,
         customerPhone: payload.customerPhone,
         customerName: payload.customerName,
         addressLine: payload.addressLine,
@@ -1367,6 +1459,7 @@ export async function syncStorefrontIncompleteOrderAction(
     console.warn("[syncStorefrontIncompleteOrderAction] Inngest queue fallback to direct:", err);
     return placeStorefrontOrderAction({
       ...payload,
+      draftToken: validDraftToken,
       status: "incomplete_order",
     });
   }
@@ -1374,6 +1467,7 @@ export async function syncStorefrontIncompleteOrderAction(
 
 export interface AssistedPhoneOrderPayload {
   orderId?: string;
+  draftToken?: string;
   customerPhone: string;
   customerName?: string;
   customerNote?: string;
@@ -1391,6 +1485,7 @@ export async function submitAssistedPhoneOrderAction(
 ): Promise<StorefrontOrderResult> {
   const result = await placeStorefrontOrderAction({
     orderId: payload.orderId,
+    draftToken: payload.draftToken,
     status: "pending",
     customerPhone: payload.customerPhone,
     customerName: payload.customerName?.trim() || undefined,

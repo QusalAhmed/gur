@@ -22,6 +22,11 @@ import { StorefrontOrderItem } from "@/actions/storefront-order";
 import { toast } from "sonner";
 import { trackContact } from "@/lib/facebook-pixel";
 import { CopyPhoneButton } from "./copy-phone-button";
+import {
+  getOrCreateDraftSession,
+  notifyDraftSubmitting,
+  rotateDraftSession,
+} from "@/lib/storefront-draft";
 
 interface PhoneHelpFormProps {
   lang?: StorefrontLang;
@@ -29,8 +34,6 @@ interface PhoneHelpFormProps {
   storeName?: string;
   onScrollToProducts?: () => void;
 }
-
-const DRAFT_ORDER_SESSION_KEY = "gur_draft_order_id";
 
 export function PhoneHelpForm({
   lang = "bn",
@@ -82,18 +85,17 @@ export function PhoneHelpForm({
           unitPrice: item.unitPrice,
         }));
 
-        // Read draft order id from session if present
-        let savedDraftId: string | undefined = undefined;
-        try {
-          const stored = sessionStorage.getItem(DRAFT_ORDER_SESSION_KEY);
-          if (stored) savedDraftId = stored;
-        } catch {
-          // Safe fallback
-        }
+        // Read shared draft order id & draftToken from session if present
+        const draftSession = getOrCreateDraftSession();
+        const savedDraftId = draftSession.orderId || undefined;
+        const activeDraftToken = draftSession.draftToken || undefined;
+
+        notifyDraftSubmitting("phone_help_submit", activeDraftToken);
 
               try {
                 const res = await submitMutation.mutateAsync({
                   orderId: savedDraftId,
+                  draftToken: activeDraftToken,
                   customerPhone: validNormalizedPhone,
                   items: resolvedItems,
                 });
@@ -123,11 +125,7 @@ export function PhoneHelpForm({
                 }
               );
 
-              try {
-                sessionStorage.removeItem(DRAFT_ORDER_SESSION_KEY);
-              } catch {
-                // Safe ignore
-              }
+              rotateDraftSession("phone_help_submit");
             } else {
               setErrorMessage(res.error || t.phoneHelpInvalidError);
             }

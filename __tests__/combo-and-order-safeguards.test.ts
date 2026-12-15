@@ -129,7 +129,13 @@ vi.mock("@/lib/facebook-capi", async (importOriginal) => {
   };
 });
 
-import { placeStorefrontOrderAction, syncStorefrontIncompleteOrderAction } from "@/actions/storefront-order";
+import {
+  placeStorefrontOrderAction,
+  syncStorefrontIncompleteOrderAction,
+  submitAssistedPhoneOrderAction,
+} from "@/actions/storefront-order";
+import { enqueueAndDispatch } from "@/lib/outbox";
+import { inngest } from "@/lib/inngest/client";
 import { sendCapiContactAction } from "@/actions/facebook-capi";
 
 
@@ -1583,6 +1589,225 @@ describe("syncStorefrontIncompleteOrderAction - Autosave ID Retention & Fallback
     });
 
     expect(result.orderId).not.toBe("invalid-id");
+  });
+
+  it("skips enqueuing draft autosave when existing order is already pending", async () => {
+    vi.mocked(inngest.send).mockClear();
+    mockState.mockOrders = [
+      {
+        id: validUuid,
+        customer_phone: "+8801712345678",
+        status: "pending",
+      },
+    ];
+
+    const result = await syncStorefrontIncompleteOrderAction({
+      orderId: validUuid,
+      customerPhone: "01712345678",
+      customerName: "Buyer",
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.status).toBe("pending");
+    expect(inngest.send).not.toHaveBeenCalled();
+  });
+});
+
+describe("Draft Token Correlation - Preventing Duplicate Incomplete & Pending Orders", () => {
+  beforeEach(() => {
+    mockState.mockOrders = [];
+    mockState.mockInquiries = [];
+    mockState.mockOrdersError = null;
+    mockState.updatedInquiries = [];
+    mockState.insertedOrders = [];
+    mockState.updatedOrders = [];
+    mockState.rpcMock = null;
+    vi.mocked(enqueueAndDispatch).mockClear();
+    vi.mocked(inngest.send).mockClear();
+  });
+
+  const draftId = "a1b2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d";
+  const draftToken = "f1e2d3c4-b5a6-4789-8abc-1234567890ef";
+
+  it("upgrades an existing incomplete_order correlated by draftToken even when orderId was not yet returned", async () => {
+    mockState.mockOrders = [
+      {
+        id: draftId,
+        order_number: "MOL-2612-0001",
+        public_token: "tok-draft-1",
+        draft_token: draftToken,
+        customer_phone: "+8801712345678",
+        status: "incomplete_order",
+        customer_name: null,
+        shipping_address: { zone: "inside_dhaka", address_line: "" },
+        shipping_total: 70,
+        subtotal: 500,
+        grand_total: 570,
+      },
+    ];
+
+    const result = await placeStorefrontOrderAction({
+      // Simulates submitting before initial incomplete sync returned orderId
+      orderId: undefined,
+      draftToken,
+      customerPhone: "01712345678",
+      customerName: "Nasrin",
+      deliveryZone: "inside_dhaka",
+      status: "pending",
+      items: [{ productId: "p1", productName: "Item", variantId: "v1", variantName: "1 kg", quantity: 1, unitPrice: 500 }],
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.orderId).toBe(draftId);
+    expect(result.status).toBe("pending");
+    expect(mockState.insertedOrders).toHaveLength(0);
+    expect(mockState.updatedOrders).toHaveLength(1);
+    expect(mockState.updatedOrders[0].status).toBe("pending");
+    expect(mockState.updatedOrders[0].customer_name).toBe("Nasrin");
+  });
+
+  it("updates phone typo on an incomplete_order draft matched by draftToken instead of leaving an orphan draft", async () => {
+    mockState.mockOrders = [
+      {
+        id: draftId,
+        order_number: "MOL-2612-0002",
+        public_token: "tok-draft-2",
+        draft_token: draftToken,
+        customer_phone: "+8801712345678",
+        status: "incomplete_order",
+        customer_name: "Karim",
+      },
+    ];
+
+    const result = await placeStorefrontOrderAction({
+      draftToken,
+      customerPhone: "01712345679", // Fixed typo on last digit
+      customerName: "Karim",
+      deliveryZone: "inside_dhaka",
+      status: "pending",
+      items: [{ productId: "p1", productName: "Item", variantId: "v1", variantName: "1 kg", quantity: 1, unitPrice: 500 }],
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.orderId).toBe(draftId);
+    expect(result.phone).toBe("+8801712345679");
+    expect(mockState.insertedOrders).toHaveLength(0);
+    expect(mockState.updatedOrders).toHaveLength(1);
+    expect(mockState.updatedOrders[0].customer_phone).toBe("+8801712345679");
+  });
+
+  it("ignores a late incomplete_order sync when the order for draftToken is already pending without mutating or leaking PII", async () => {
+    mockState.mockOrders = [
+      {
+        id: draftId,
+        order_number: "MOL-2612-0003",
+        public_token: "tok-secret-pending",
+        draft_token: draftToken,
+        customer_phone: "+8801712345678",
+        status: "pending",
+        customer_name: "Rahima Begum",
+        grand_total: 1070,
+        subtotal: 1000,
+        shipping_total: 70,
+      },
+    ];
+
+    // Late draft sync with matching phone
+    const samePhoneRes = await placeStorefrontOrderAction({
+      draftToken,
+      customerPhone: "01712345678",
+      status: "incomplete_order",
+    });
+
+    expect(samePhoneRes.success).toBe(true);
+    expect(samePhoneRes.status).toBe("pending");
+    expect(samePhoneRes.orderId).toBe(draftId);
+    expect(mockState.insertedOrders).toHaveLength(0);
+    expect(mockState.updatedOrders).toHaveLength(0);
+
+    // Late draft sync with mismatched phone must not disclose publicToken or customerName
+    const diffPhoneRes = await placeStorefrontOrderAction({
+      draftToken,
+      customerPhone: "01899999999",
+      status: "incomplete_order",
+    });
+
+    expect(diffPhoneRes.success).toBe(true);
+    expect(diffPhoneRes.status).toBe("pending");
+    expect(diffPhoneRes.publicToken).toBeUndefined();
+    expect(diffPhoneRes.customerName).toBeUndefined();
+    expect(mockState.insertedOrders).toHaveLength(0);
+    expect(mockState.updatedOrders).toHaveLength(0);
+  });
+
+  it("submitAssistedPhoneOrderAction passes draftToken and upgrades the active draft instead of creating a duplicate", async () => {
+    mockState.mockOrders = [
+      {
+        id: draftId,
+        order_number: "MOL-2612-0004",
+        public_token: "tok-draft-4",
+        draft_token: draftToken,
+        customer_phone: "+8801733632778",
+        status: "incomplete_order",
+        customer_name: "নাসরিন নাছরিন",
+        shipping_address: { zone: "inside_dhaka", address_line: "" },
+        shipping_total: 80,
+        subtotal: 1800,
+        grand_total: 1880,
+      },
+    ];
+
+    const res = await submitAssistedPhoneOrderAction({
+      orderId: undefined,
+      draftToken,
+      customerPhone: "01733632778",
+      items: [],
+    });
+
+    expect(res.success).toBe(true);
+    expect(res.orderId).toBe(draftId);
+    expect(res.status).toBe("pending");
+    expect(res.grandTotal).toBe(1880);
+    expect(mockState.insertedOrders).toHaveLength(0);
+    expect(mockState.updatedOrders).toHaveLength(1);
+    expect(mockState.updatedOrders[0].status).toBe("pending");
+  });
+
+  it("RPC path does not emit order.created or order.incomplete when a late incomplete draft hits an already-pending order", async () => {
+    mockState.rpcMock = async (_name, args) => {
+      if (args.p_status === "incomplete_order") {
+        return {
+          data: {
+            success: true,
+            order_id: draftId,
+            order_number: "MOL-2612-0005",
+            public_token: "tok-pending-5",
+            status: "pending",
+            grand_total: 570,
+            subtotal: 500,
+            shipping_total: 70,
+            phone: "+8801712345678",
+            was_incomplete_upgraded: false,
+            was_pending_updated: false,
+            ignored_late_draft: true,
+          },
+          error: null,
+        };
+      }
+      return { data: null, error: new Error("Unexpected") };
+    };
+
+    const res = await syncStorefrontIncompleteOrderAction({
+      orderId: undefined,
+      draftToken,
+      customerPhone: "01712345678",
+      deliveryZone: "inside_dhaka",
+      items: [{ productId: "p1", productName: "Item", variantId: "v1", variantName: "1 kg", quantity: 1, unitPrice: 500 }],
+    });
+
+    expect(res.success).toBe(true);
+    expect(res.status).toBe("pending");
+    expect(enqueueAndDispatch).not.toHaveBeenCalled();
   });
 });
 

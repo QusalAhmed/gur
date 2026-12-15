@@ -1337,6 +1337,7 @@ export type Database = {
           customer_phone: string | null
           delivered_at: string | null
           discount_total: number
+          draft_token: string | null
           fulfillment_status: Database["public"]["Enums"]["fulfillment_status"]
           grand_total: number
           id: string
@@ -1395,6 +1396,7 @@ export type Database = {
           customer_phone?: string | null
           delivered_at?: string | null
           discount_total?: number
+          draft_token?: string | null
           fulfillment_status?: Database["public"]["Enums"]["fulfillment_status"]
           grand_total: number
           id?: string
@@ -1453,6 +1455,7 @@ export type Database = {
           customer_phone?: string | null
           delivered_at?: string | null
           discount_total?: number
+          draft_token?: string | null
           fulfillment_status?: Database["public"]["Enums"]["fulfillment_status"]
           grand_total?: number
           id?: string
@@ -3351,6 +3354,8 @@ export type Database = {
           p_delivery_zone?: string
           p_district?: string
           p_division?: string
+          p_draft_token?: string
+          p_expected_shipping_total?: number
           p_items?: Json
           p_order_id?: string
           p_status?: string

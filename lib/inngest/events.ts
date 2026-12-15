@@ -8,6 +8,7 @@ export interface OrderCreatedEventData {
   outboxEventId?: string;
   orderId: string;
   orderNumber: string;
+  draftToken?: string;
   customerName?: string;
   customerPhone: string;
   deliveryZone?: "inside_dhaka" | "outside_dhaka" | string;
@@ -83,6 +84,7 @@ export interface OrderIncompleteEventData {
 
 export interface OrderDraftAutoSaveEventData {
   orderId?: string;
+  draftToken?: string;
   customerPhone: string;
   customerName?: string;
   addressLine?: string;

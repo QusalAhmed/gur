@@ -56,6 +56,7 @@ import {
 import { useCreateOrderMutation, ORDER_QUERY_KEY } from "@/hooks/use-order";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAutoSyncIncompleteOrder } from "@/hooks/use-auto-sync-incomplete-order";
+import { getOrCreateDraftSession } from "@/lib/storefront-draft";
 import { isValidBdPhone, parseBdPhone } from "@/lib/phone";
 import { FormFieldError } from "@/components/ui/tanstack-form";
 import { SlidingNumber } from "@/components/ui/sliding-number";
@@ -85,6 +86,8 @@ interface AutoSyncOrderWatcherProps {
   draftOrderIdRef: React.MutableRefObject<string | null>;
   clearDraftRef: React.MutableRefObject<() => void>;
   cancelPendingSyncRef: React.MutableRefObject<() => void>;
+  beginOrderSubmitRef: React.MutableRefObject<() => void>;
+  endOrderSubmitRef: React.MutableRefObject<() => void>;
   triggerSyncNowRef: React.MutableRefObject<() => void>;
 }
 
@@ -102,6 +105,8 @@ function AutoSyncOrderWatcher({
   draftOrderIdRef,
   clearDraftRef,
   cancelPendingSyncRef,
+  beginOrderSubmitRef,
+  endOrderSubmitRef,
   triggerSyncNowRef,
 }: AutoSyncOrderWatcherProps) {
   const router = useRouter();
@@ -120,7 +125,14 @@ function AutoSyncOrderWatcher({
     [cartItems]
   );
 
-  const { draftOrderId, triggerSyncNow, cancelPendingSync, clearDraft } = useAutoSyncIncompleteOrder({
+  const {
+    draftOrderId,
+    triggerSyncNow,
+    cancelPendingSync,
+    beginOrderSubmit,
+    endOrderSubmit,
+    clearDraft,
+  } = useAutoSyncIncompleteOrder({
     customerPhone: formValues.customerPhone,
     customerName: formValues.customerName,
     addressLine: formValues.addressLine,
@@ -142,8 +154,21 @@ function AutoSyncOrderWatcher({
   useEffect(() => {
     triggerSyncNowRef.current = triggerSyncNow;
     cancelPendingSyncRef.current = cancelPendingSync;
+    beginOrderSubmitRef.current = beginOrderSubmit;
+    endOrderSubmitRef.current = endOrderSubmit;
     clearDraftRef.current = clearDraft;
-  }, [triggerSyncNow, cancelPendingSync, clearDraft, triggerSyncNowRef, cancelPendingSyncRef, clearDraftRef]);
+  }, [
+    triggerSyncNow,
+    cancelPendingSync,
+    beginOrderSubmit,
+    endOrderSubmit,
+    clearDraft,
+    triggerSyncNowRef,
+    cancelPendingSyncRef,
+    beginOrderSubmitRef,
+    endOrderSubmitRef,
+    clearDraftRef,
+  ]);
 
   return null;
 }
@@ -207,6 +232,8 @@ export function CheckoutSection({
   const clearDraftRef = React.useRef<() => void>(() => { });
   const draftOrderIdRef = React.useRef<string | null>(null);
   const cancelPendingSyncRef = React.useRef<() => void>(() => { });
+  const beginOrderSubmitRef = React.useRef<() => void>(() => { });
+  const endOrderSubmitRef = React.useRef<() => void>(() => { });
   const triggerSyncNowRef = React.useRef<() => void>(() => { });
   const formResetRef = React.useRef<() => void>(() => { });
 
@@ -366,6 +393,7 @@ export function CheckoutSection({
     },
     onError: (err) => {
       setIsRedirecting(false);
+      endOrderSubmitRef.current?.();
       const errMsg =
         err.message ||
         (lang === "bn"
@@ -649,15 +677,20 @@ const form = useForm({
     }
     setSubmissionError(null);
 
-    // Cancel any pending debounced sync so no redundant background draft requests occur
-    cancelPendingSyncRef.current?.();
+    // Synchronously lock out background incomplete syncs & cancel any pending debounced sync
+    beginOrderSubmitRef.current?.();
+
+    const activeDraftSession = getOrCreateDraftSession();
+    const activeDraftToken = activeDraftSession.draftToken || undefined;
+    const activeOrderId = draftOrderIdRef.current || activeDraftSession.orderId || undefined;
 
     const purchaseEventId = generateEventId();
     const { fbp, fbc } = getClientFbpAndFbc();
 
     try {
       await createOrderMutation.mutateAsync({
-        orderId: draftOrderIdRef.current || undefined,
+        orderId: activeOrderId,
+        draftToken: activeDraftToken,
         status: "pending",
         customerName: value.customerName?.trim() || "",
         customerPhone: parseBdPhone(value.customerPhone).local || value.customerPhone.trim(),
@@ -683,6 +716,7 @@ const form = useForm({
       form.reset();
       setDeliveryZone("inside_dhaka");
     } catch {
+      endOrderSubmitRef.current?.();
       // Error handling is handled in createOrderMutation.onError
     }
   },
@@ -693,6 +727,18 @@ formResetRef.current = () => {
 };
 
 const isOrderProcessing = createOrderMutation.isPending || isRedirecting;
+
+const handleFieldBlur = (
+  field: { handleBlur: () => void },
+  e: React.FocusEvent<HTMLElement>
+) => {
+  field.handleBlur();
+  const nextFocus = e.relatedTarget;
+  if (nextFocus instanceof HTMLElement && nextFocus.closest('[data-checkout-submit="true"]')) {
+    return;
+  }
+  if (!isOrderProcessing) triggerSyncNowRef.current?.();
+};
 
 return (
   <section
@@ -710,6 +756,8 @@ return (
       draftOrderIdRef={draftOrderIdRef}
       clearDraftRef={clearDraftRef}
       cancelPendingSyncRef={cancelPendingSyncRef}
+      beginOrderSubmitRef={beginOrderSubmitRef}
+      endOrderSubmitRef={endOrderSubmitRef}
       triggerSyncNowRef={triggerSyncNowRef}
     />
     {/* Main Content Area */}
@@ -940,10 +988,7 @@ return (
                           triggerInitiateCheckout();
                         }
                       }}
-                      onBlur={() => {
-                        field.handleBlur();
-                        if (!isOrderProcessing) triggerSyncNowRef.current?.();
-                      }}
+                      onBlur={(e) => handleFieldBlur(field, e)}
                       placeholder={lang === "bn" ? "উদা: মোঃ আব্দুর রহিম (ঐচ্ছিক)" : "e.g. Md. Abdur Rahim (optional)"}
                       className="w-full bg-stone-50 dark:bg-stone-800 text-stone-900 dark:text-stone-100 text-sm sm:text-base font-medium rounded-xl border border-stone-300 dark:border-stone-700 px-3.5 sm:px-4 py-2.5 sm:py-3 focus:outline-none focus:ring-1 focus:ring-amber-800 focus:border-amber-800 transition-colors"
                     />
@@ -985,10 +1030,7 @@ return (
                             triggerInitiateCheckout(val);
                           }
                         }}
-                        onBlur={() => {
-                          field.handleBlur();
-                          if (!isOrderProcessing) triggerSyncNowRef.current?.();
-                        }}
+                        onBlur={(e) => handleFieldBlur(field, e)}
                         placeholder="01XXXXXXXXX / 1XXXXXXXXX"
                         className={`w-full bg-stone-50 dark:bg-stone-800 text-stone-900 dark:text-stone-100 font-mono text-base sm:text-lg font-bold rounded-xl border px-3.5 sm:px-4 py-2.5 sm:py-3 focus:outline-none focus:ring-1 transition-colors ${hasError
                             ? "border-rose-500 focus:border-rose-600 focus:ring-rose-400/40"
@@ -1092,10 +1134,7 @@ return (
                         triggerInitiateCheckout();
                       }
                     }}
-                    onBlur={() => {
-                      field.handleBlur();
-                      if (!isOrderProcessing) triggerSyncNowRef.current?.();
-                    }}
+                    onBlur={(e) => handleFieldBlur(field, e)}
                     placeholder={
                       lang === "bn"
                         ? "বাড়ি নং, রোড নং, এলাকা বা থানা ও জেলার নাম (ঐচ্ছিক)..."
@@ -1131,10 +1170,7 @@ return (
                         triggerInitiateCheckout();
                       }
                     }}
-                    onBlur={() => {
-                      field.handleBlur();
-                      if (!isOrderProcessing) triggerSyncNowRef.current?.();
-                    }}
+                    onBlur={(e) => handleFieldBlur(field, e)}
                     placeholder={
                       lang === "bn" ? "উদা: জরুরি ডেলিভারি প্রয়োজন বা কল করার সুবিধাজনক সময়" : "e.g. Preferred delivery time"
                     }
@@ -1163,6 +1199,7 @@ return (
                 return (
                   <button
                     type="submit"
+                    data-checkout-submit="true"
                     disabled={isProcessing}
                     className="w-full bg-amber-800 hover:bg-amber-900 active:bg-amber-950 disabled:opacity-80 text-white font-semibold py-3.5 sm:py-4 px-6 rounded-xl shadow-sm border border-amber-900/10 transition-colors flex items-center justify-center gap-2 text-base sm:text-lg touch-manipulation cursor-pointer"
                   >

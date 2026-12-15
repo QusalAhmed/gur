@@ -4,8 +4,16 @@ import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { useSyncIncompleteOrderMutation } from "./use-order";
 import { StorefrontOrderItem } from "@/actions/storefront-order";
 import { parseBdPhone } from "@/lib/phone";
-
-const DRAFT_ORDER_SESSION_KEY = "gur_draft_order_id";
+import {
+  DRAFT_CLEARED_EVENT,
+  DRAFT_SUBMITTING_EVENT,
+  DRAFT_UPDATED_EVENT,
+  type DraftClearReason,
+  getOrCreateDraftSession,
+  notifyDraftSubmitting,
+  rotateDraftSession,
+  saveDraftOrderId,
+} from "@/lib/storefront-draft";
 
 export interface UseAutoSyncIncompleteOrderProps {
   customerPhone: string;
@@ -60,18 +68,21 @@ export function useAutoSyncIncompleteOrder({
 }: UseAutoSyncIncompleteOrderProps) {
   const [draftOrderId, setDraftOrderId] = useState<string | null>(null);
   const draftOrderIdRef = useRef<string | null>(null);
+  const draftTokenRef = useRef<string | null>(null);
   const inFlightPromiseRef = useRef<Promise<any> | null>(null);
+  const localSubmittingRef = useRef<boolean>(false);
 
-  // Read initial draft order ID from sessionStorage on client mount
+  // Initialize shared draftOrderId and draftToken from sessionStorage on client mount
   useEffect(() => {
-    try {
-      const savedId = sessionStorage.getItem(DRAFT_ORDER_SESSION_KEY);
-      if (savedId) {
-        draftOrderIdRef.current = savedId;
-        setDraftOrderId(savedId);
-      }
-    } catch {
-      // Safe fallback if sessionStorage is restricted
+    const session = getOrCreateDraftSession();
+    if (session.draftToken) {
+      draftTokenRef.current = session.draftToken;
+    }
+    if (session.orderId) {
+      draftOrderIdRef.current = session.orderId;
+      queueMicrotask(() => {
+        setDraftOrderId(session.orderId);
+      });
     }
   }, []);
 
@@ -79,6 +90,7 @@ export function useAutoSyncIncompleteOrder({
   const syncMutationRef = useRef(syncMutation);
 
   const lastSyncedHashRef = useRef<string>("");
+  const currentHashRef = useRef<string>("");
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
   const resyncRequestedRef = useRef(false);
 
@@ -131,6 +143,10 @@ export function useAutoSyncIncompleteOrder({
     });
   }, [isPhoneValid, normalizedPhone, customerName, addressLine, customerNote, deliveryZone, items]);
 
+  useEffect(() => {
+    currentHashRef.current = currentHash;
+  }, [currentHash]);
+
   // Cancel any scheduled debounced sync
   const cancelPendingSync = useCallback(() => {
     resyncRequestedRef.current = false;
@@ -138,6 +154,18 @@ export function useAutoSyncIncompleteOrder({
       clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = null;
     }
+  }, []);
+
+  // Synchronously block new draft syncs when checkout order submission begins
+  const beginOrderSubmit = useCallback(() => {
+    localSubmittingRef.current = true;
+    cancelPendingSync();
+    notifyDraftSubmitting("checkout_submit", draftTokenRef.current);
+  }, [cancelPendingSync]);
+
+  // Re-enable draft syncs if order submission fails and user stays on checkout
+  const endOrderSubmit = useCallback(() => {
+    localSubmittingRef.current = false;
   }, []);
 
   // Wait for any in-flight sync mutation to settle before completing order
@@ -152,17 +180,67 @@ export function useAutoSyncIncompleteOrder({
     }
   }, [cancelPendingSync]);
 
-  // Clear draft from memory and sessionStorage upon completed order placement
-  const clearDraft = useCallback(() => {
-    cancelPendingSync();
-    draftOrderIdRef.current = null;
-    setDraftOrderId(null);
-    lastSyncedHashRef.current = "";
-    try {
-      sessionStorage.removeItem(DRAFT_ORDER_SESSION_KEY);
-    } catch {
-      // Safe ignore
-    }
+  // Clear draft and rotate draftToken upon completed order placement
+  const clearDraft = useCallback(
+    (reason: DraftClearReason = "checkout_submit") => {
+      cancelPendingSync();
+      localSubmittingRef.current = false;
+      draftOrderIdRef.current = null;
+      setDraftOrderId(null);
+      lastSyncedHashRef.current = "";
+      const nextToken = rotateDraftSession(reason);
+      draftTokenRef.current = nextToken;
+    },
+    [cancelPendingSync]
+  );
+
+  // Listen for cross-component draft updates/submissions/resets (e.g. PhoneHelpForm)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    const handleDraftSubmitting = () => {
+      cancelPendingSync();
+    };
+
+    const handleDraftUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ orderId?: string; draftToken?: string }>).detail;
+      if (detail?.orderId && (!detail.draftToken || detail.draftToken === draftTokenRef.current)) {
+        draftOrderIdRef.current = detail.orderId;
+        setDraftOrderId(detail.orderId);
+      }
+    };
+
+    const handleDraftCleared = (event: Event) => {
+      const detail = (event as CustomEvent<{ reason?: DraftClearReason; nextDraftToken?: string }>).detail;
+      cancelPendingSync();
+      localSubmittingRef.current = false;
+      draftOrderIdRef.current = null;
+      setDraftOrderId(null);
+
+      if (detail?.nextDraftToken) {
+        draftTokenRef.current = detail.nextDraftToken;
+      } else {
+        const session = getOrCreateDraftSession();
+        draftTokenRef.current = session.draftToken;
+      }
+
+      // If PhoneHelpForm submitted the draft, prevent CheckoutSection from immediately
+      // spawning a brand-new incomplete draft for unchanged form values.
+      if (detail?.reason === "phone_help_submit") {
+        lastSyncedHashRef.current = currentHashRef.current;
+      } else {
+        lastSyncedHashRef.current = "";
+      }
+    };
+
+    window.addEventListener(DRAFT_SUBMITTING_EVENT, handleDraftSubmitting);
+    window.addEventListener(DRAFT_UPDATED_EVENT, handleDraftUpdated);
+    window.addEventListener(DRAFT_CLEARED_EVENT, handleDraftCleared);
+    return () => {
+      window.removeEventListener(DRAFT_SUBMITTING_EVENT, handleDraftSubmitting);
+      window.removeEventListener(DRAFT_UPDATED_EVENT, handleDraftUpdated);
+      window.removeEventListener(DRAFT_CLEARED_EVENT, handleDraftCleared);
+    };
   }, [cancelPendingSync]);
 
   // Primary synchronization function: sends data ONLY if data has changed compared to last sync
@@ -180,7 +258,7 @@ export function useAutoSyncIncompleteOrder({
     } = latestPropsRef.current;
 
     // Guard: Only sync when enabled, not actively submitting order, and phone is valid
-    if (!isEnabled || isSub || !isValid || !phone) return;
+    if (!isEnabled || isSub || localSubmittingRef.current || !isValid || !phone) return;
 
     // Compute hash for current data snapshot
     const hashToSync = computeFormHash({
@@ -203,9 +281,16 @@ export function useAutoSyncIncompleteOrder({
       return;
     }
 
+    let syncDraftToken = draftTokenRef.current;
+    if (!syncDraftToken) {
+      syncDraftToken = getOrCreateDraftSession().draftToken;
+      draftTokenRef.current = syncDraftToken;
+    }
+
     const mutation = syncMutationRef.current;
     const currentPromise = mutation.mutateAsync({
       orderId: draftOrderIdRef.current || undefined,
+      draftToken: syncDraftToken || undefined,
       customerPhone: phone,
       customerName: name.trim() || undefined,
       addressLine: address.trim() || undefined,
@@ -218,18 +303,25 @@ export function useAutoSyncIncompleteOrder({
 
     try {
       const res = await currentPromise;
+      // Ignore stale responses if draftToken was rotated (order already submitted)
+      if (syncDraftToken && syncDraftToken !== draftTokenRef.current) {
+        return;
+      }
+
       if (res.success) {
-        // Mark this hash as synced immediately on success (fixes endless loop when orderId is undefined in Inngest async queue)
+        if (res.status && res.status !== "incomplete_order") {
+          // Order already moved to pending on server; stop syncing this draft
+          resyncRequestedRef.current = false;
+          return;
+        }
+
+        // Mark this hash as synced immediately on success
         lastSyncedHashRef.current = hashToSync;
 
         if (res.orderId && res.orderId !== draftOrderIdRef.current) {
           draftOrderIdRef.current = res.orderId;
           setDraftOrderId(res.orderId);
-          try {
-            sessionStorage.setItem(DRAFT_ORDER_SESSION_KEY, res.orderId);
-          } catch {
-            // Safe ignore
-          }
+          saveDraftOrderId(res.orderId, syncDraftToken);
         }
       }
     } catch (err) {
@@ -239,9 +331,16 @@ export function useAutoSyncIncompleteOrder({
       if (inFlightPromiseRef.current === currentPromise) {
         inFlightPromiseRef.current = null;
       }
-      if (resyncRequestedRef.current) {
+      if (
+        resyncRequestedRef.current &&
+        !localSubmittingRef.current &&
+        !latestPropsRef.current.isSubmitting &&
+        (!syncDraftToken || syncDraftToken === draftTokenRef.current)
+      ) {
         resyncRequestedRef.current = false;
         performSync();
+      } else {
+        resyncRequestedRef.current = false;
       }
     }
   }, []);
@@ -250,14 +349,14 @@ export function useAutoSyncIncompleteOrder({
   const triggerSyncNow = useCallback(() => {
     cancelPendingSync();
     const { isSubmitting: isSub, isPhoneValid: isValid } = latestPropsRef.current;
-    if (!isSub && isValid) {
+    if (!isSub && !localSubmittingRef.current && isValid) {
       performSync();
     }
   }, [cancelPendingSync, performSync]);
 
   // Auto-save: immediately captures draft on valid phone, then debounces 1.5s on subsequent typing
   useEffect(() => {
-    if (!enabled || isSubmitting || !isPhoneValid || !currentHash) {
+    if (!enabled || isSubmitting || localSubmittingRef.current || !isPhoneValid || !currentHash) {
       cancelPendingSync();
       return;
     }
@@ -305,7 +404,7 @@ export function useAutoSyncIncompleteOrder({
   const prevZoneRef = useRef(deliveryZone);
 
   useEffect(() => {
-    if (!enabled || isSubmitting || !isPhoneValid) return;
+    if (!enabled || isSubmitting || localSubmittingRef.current || !isPhoneValid) return;
 
     const hasZoneChanged = prevZoneRef.current !== deliveryZone;
     const hasItemsChanged = prevItemsSerializedRef.current !== itemsSerialized;
@@ -322,6 +421,8 @@ export function useAutoSyncIncompleteOrder({
     isSyncing: syncMutation.isPending,
     triggerSyncNow,
     cancelPendingSync,
+    beginOrderSubmit,
+    endOrderSubmit,
     awaitInFlightSync,
     clearDraft,
   };
