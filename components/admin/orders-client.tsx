@@ -4314,13 +4314,7 @@ export function OrdersClient() {
         mode={orderModalState.mode}
         order={orderModalState.order}
         initialPhone={orderModalState.initialPhone}
-        defaultStatus={
-          selectedTab !== "all" &&
-          selectedTab !== "reprint_required" &&
-          selectedTab !== "paused"
-            ? (selectedTab as Order["status"])
-            : "confirmed"
-        }
+        defaultStatus="pending"
         onSave={handleSaveOrder}
         geoDivisions={geoDivisions}
         geoDistricts={geoDistricts}

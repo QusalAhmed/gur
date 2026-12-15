@@ -577,7 +577,7 @@ export function OrderFormDialog({
       address_line: (mode === "edit" && order?.address?.address_line ? order.address.address_line : "") || "",
       channel: (mode === "edit" ? (order?.channel || "") : "") as Order["channel"],
       method: (mode === "edit" ? (order?.method || "cod") : "cod") as Order["method"],
-      status: (mode === "edit" ? (order?.status || "confirmed") : (defaultStatus || "confirmed")) as Order["status"],
+      status: (mode === "edit" ? (order?.status || "confirmed") : (defaultStatus || "pending")) as Order["status"],
       payment: (mode === "edit" ? (order?.payment || "unpaid") : "unpaid") as Order["payment"],
       fulfillment: (mode === "edit" ? (order?.fulfillment || "unfulfilled") : "unfulfilled") as Order["fulfillment"],
       shipping_total:
@@ -813,7 +813,7 @@ export function OrderFormDialog({
                 id: `ev-${Date.now()}`,
                 event_type: "placed",
                 message: valid.items.length > 0
-                  ? `Manual order created by staff (${valid.channel})${valid.courier_name ? ` via ${valid.courier_name}` : ""}`
+                  ? `Manual order created by staff${valid.channel ? ` (${valid.channel})` : ""}${valid.courier_name ? ` via ${valid.courier_name}` : ""}`
                   : `Draft order created (${valid.status.replace(/_/g, " ")}) without items`,
                 actor: "Admin Staff",
                 created_at: nowStr,
@@ -1065,7 +1065,7 @@ export function OrderFormDialog({
           address_line: "",
           channel: "" as Order["channel"],
           method: "cod",
-          status: defaultStatus || "confirmed",
+          status: defaultStatus || "pending",
           payment: "unpaid",
           fulfillment: "unfulfilled",
           shipping_total: "" as any,
@@ -1245,7 +1245,7 @@ export function OrderFormDialog({
   const partialPaymentSelector = React.useMemo(
     () =>
       createShallowSelector((state: any) => ({
-        status: (state.values.status || "confirmed") as Order["status"],
+        status: (state.values.status || (mode === "edit" ? "confirmed" : (defaultStatus || "pending"))) as Order["status"],
         payment: (state.values.payment || "unpaid") as Order["payment"],
         items: (state.values.items || []) as OrderItem[],
         shipping_total: (state.values.shipping_total ?? 0) as number,
@@ -1253,13 +1253,13 @@ export function OrderFormDialog({
         advance_paid: (state.values.advance_paid ?? 0) as number,
         amount_paid: (state.values.amount_paid ?? 0) as number,
       })),
-    []
+    [mode, defaultStatus]
   );
 
   const orderSummarySelector = React.useMemo(
     () =>
       createShallowSelector((state: any) => ({
-        status: (state.values.status || "confirmed") as Order["status"],
+        status: (state.values.status || (mode === "edit" ? "confirmed" : (defaultStatus || "pending"))) as Order["status"],
         items: (state.values.items || []) as OrderItem[],
         shipping_total: (state.values.shipping_total ?? 0) as number,
         discount_total: (state.values.discount_total ?? 0) as number,
@@ -1267,7 +1267,7 @@ export function OrderFormDialog({
         advance_paid: (state.values.advance_paid ?? 0) as number,
         amount_paid: (state.values.amount_paid ?? 0) as number,
       })),
-    []
+    [mode, defaultStatus]
   );
 
   const footerPayableSelector = React.useMemo(
@@ -2454,93 +2454,99 @@ export function OrderFormDialog({
                     <RefreshCw className="h-4 w-4" />
                   </div>
                   <div>
-                    <h3 className="text-sm font-semibold text-foreground">Order Status, Channel & Date</h3>
+                    <h3 className="text-sm font-semibold text-foreground">
+                      {mode === "edit" ? "Order Status, Channel & Date" : "Order Channel & Date"}
+                    </h3>
                     <p className="text-[11px] text-muted-foreground">
-                      Current workflow processing status, incoming order sales channel, and order placement timestamp
+                      {mode === "edit"
+                        ? "Current workflow processing status, incoming order sales channel, and order placement timestamp"
+                        : "Incoming order sales channel and order placement timestamp"}
                     </p>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-0.5">
-                  <form.Field name="status">
-                    {(field) => (
-                      <FormFieldItem>
-                        <FormFieldLabel htmlFor="order_form_status">Order Status</FormFieldLabel>
-                        <Select
-                          value={field.state.value}
-                          onValueChange={(val) => {
-                            if (!val) return;
-                            const newStatus = val as Order["status"];
-                            field.handleChange(newStatus);
-                            if (["shipped", "delivered", "partially_delivered", "cancelled", "returned"].includes(newStatus)) {
-                              form.setFieldValue("is_paused", false);
-                            }
-                            const isNextDelivered = isOrderDeliveredStatus(newStatus);
-                            const itemsList = form.state.values.items || [];
-                            const sub = itemsList.reduce((sum, it) => sum + it.line_total, 0);
-                            const ship = Number(form.state.values.shipping_total) || 0;
-                            const disc = Number(form.state.values.discount_total) || 0;
-                            const total = Math.max(0, sub - disc + ship);
-                            const adv = Number(form.getFieldValue("advance_paid")) || 0;
-                            if (newStatus === "delivered") {
-                              form.setFieldValue("payment", "paid");
-                              form.setFieldValue("amount_paid", total);
-                            } else if (isNextDelivered) {
-                              const curPaid = Number(form.getFieldValue("amount_paid")) || 0;
-                              form.setFieldValue("amount_paid", Math.max(curPaid, adv));
-                            } else {
-                              form.setFieldValue("amount_paid", 0);
-                            }
-                            setTimeout(() => {
-                              const isDraft = newStatus === "incomplete_order" || newStatus === "pending";
-                              if (isDraft) {
-                                const clearIfEmpty = (fieldName: any) => {
-                                  const val = form.getFieldValue(fieldName) as unknown;
-                                  if (!val || (typeof val === "string" && !val.trim())) {
-                                    form.setFieldMeta(fieldName, (prev) => ({
-                                      ...prev,
-                                      errorMap: {},
-                                      errors: [],
-                                    }));
-                                  }
-                                };
-                                clearIfEmpty("customer");
-                                clearIfEmpty("address_line");
-                                clearIfEmpty("division");
-                                clearIfEmpty("district");
-                                clearIfEmpty("postal_code");
-                                clearIfEmpty("courier_name");
-                                clearIfEmpty("cancel_reason");
+                <div className={cn("grid grid-cols-1 gap-3 pt-0.5", mode === "edit" ? "sm:grid-cols-3" : "sm:grid-cols-2")}>
+                  {mode === "edit" && (
+                    <form.Field name="status">
+                      {(field) => (
+                        <FormFieldItem>
+                          <FormFieldLabel htmlFor="order_form_status">Order Status</FormFieldLabel>
+                          <Select
+                            value={field.state.value}
+                            onValueChange={(val) => {
+                              if (!val) return;
+                              const newStatus = val as Order["status"];
+                              field.handleChange(newStatus);
+                              if (["shipped", "delivered", "partially_delivered", "cancelled", "returned"].includes(newStatus)) {
+                                form.setFieldValue("is_paused", false);
                               }
-                              form.validateField("customer", "change");
-                              form.validateField("address_line", "change");
-                              form.validateField("division", "change");
-                              form.validateField("district", "change");
-                              form.validateField("postal_code", "change");
-                              form.validateField("courier_name", "change");
-                              form.validateField("cancel_reason", "change");
-                              form.validateField("shipping_total", "change");
-                            }, 0);
-                          }}
-                        >
-                          <SelectTrigger id="order_form_status" className="w-full h-9 text-xs bg-background">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent className="z-[70]">
-                            <SelectItem value="incomplete_order">Incomplete Order</SelectItem>
-                            <SelectItem value="pending">Pending</SelectItem>
-                            <SelectItem value="confirmed">Confirmed</SelectItem>
-                            <SelectItem value="processing">Processing</SelectItem>
-                            <SelectItem value="shipped">Shipped</SelectItem>
-                            <SelectItem value="delivered">Delivered</SelectItem>
-                            <SelectItem value="partially_delivered">Partially Delivered</SelectItem>
-                            <SelectItem value="cancelled">Cancelled</SelectItem>
-                            <SelectItem value="returned">Returned</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </FormFieldItem>
-                    )}
-                  </form.Field>
+                              const isNextDelivered = isOrderDeliveredStatus(newStatus);
+                              const itemsList = form.state.values.items || [];
+                              const sub = itemsList.reduce((sum, it) => sum + it.line_total, 0);
+                              const ship = Number(form.state.values.shipping_total) || 0;
+                              const disc = Number(form.state.values.discount_total) || 0;
+                              const total = Math.max(0, sub - disc + ship);
+                              const adv = Number(form.getFieldValue("advance_paid")) || 0;
+                              if (newStatus === "delivered") {
+                                form.setFieldValue("payment", "paid");
+                                form.setFieldValue("amount_paid", total);
+                              } else if (isNextDelivered) {
+                                const curPaid = Number(form.getFieldValue("amount_paid")) || 0;
+                                form.setFieldValue("amount_paid", Math.max(curPaid, adv));
+                              } else {
+                                form.setFieldValue("amount_paid", 0);
+                              }
+                              setTimeout(() => {
+                                const isDraft = newStatus === "incomplete_order" || newStatus === "pending";
+                                if (isDraft) {
+                                  const clearIfEmpty = (fieldName: any) => {
+                                    const val = form.getFieldValue(fieldName) as unknown;
+                                    if (!val || (typeof val === "string" && !val.trim())) {
+                                      form.setFieldMeta(fieldName, (prev) => ({
+                                        ...prev,
+                                        errorMap: {},
+                                        errors: [],
+                                      }));
+                                    }
+                                  };
+                                  clearIfEmpty("customer");
+                                  clearIfEmpty("address_line");
+                                  clearIfEmpty("division");
+                                  clearIfEmpty("district");
+                                  clearIfEmpty("postal_code");
+                                  clearIfEmpty("courier_name");
+                                  clearIfEmpty("cancel_reason");
+                                }
+                                form.validateField("customer", "change");
+                                form.validateField("address_line", "change");
+                                form.validateField("division", "change");
+                                form.validateField("district", "change");
+                                form.validateField("postal_code", "change");
+                                form.validateField("courier_name", "change");
+                                form.validateField("cancel_reason", "change");
+                                form.validateField("shipping_total", "change");
+                              }, 0);
+                            }}
+                          >
+                            <SelectTrigger id="order_form_status" className="w-full h-9 text-xs bg-background">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent className="z-[70]">
+                              <SelectItem value="incomplete_order">Incomplete Order</SelectItem>
+                              <SelectItem value="pending">Pending</SelectItem>
+                              <SelectItem value="confirmed">Confirmed</SelectItem>
+                              <SelectItem value="processing">Processing</SelectItem>
+                              <SelectItem value="shipped">Shipped</SelectItem>
+                              <SelectItem value="delivered">Delivered</SelectItem>
+                              <SelectItem value="partially_delivered">Partially Delivered</SelectItem>
+                              <SelectItem value="cancelled">Cancelled</SelectItem>
+                              <SelectItem value="returned">Returned</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </FormFieldItem>
+                      )}
+                    </form.Field>
+                  )}
 
                   <form.Field
                     name="channel"
