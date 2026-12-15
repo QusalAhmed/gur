@@ -38,6 +38,7 @@ import { bookSteadfastParcelInternal } from "@/lib/steadfast-service";
 import {
   parseDbNoteToDomainInternal,
   persistOrderUpdateInternal,
+  resolveOrderItemsWithWeightsInternal,
 } from "@/lib/order-service";
 import {
   deriveOrderPaymentStatus,
@@ -2275,6 +2276,11 @@ export async function createAdminOrderAction(savedOrder: Order): Promise<Order> 
     console.warn("Could not look up shipping method:", mErr);
   }
 
+  const resolvedItemsPlan = await resolveOrderItemsWithWeightsInternal(
+    client,
+    savedOrder.items || []
+  );
+
   const createdOrder: Order = {
     id: "",
     customer: customerName,
@@ -2302,6 +2308,7 @@ export async function createAdminOrderAction(savedOrder: Order): Promise<Order> 
     grand_total: grandTotal,
     advance_paid: advancePaid,
     amount_paid: finalAmountPaid,
+    total_weight_kg: resolvedItemsPlan.totalWeightKg,
     currency: "BDT",
     date: savedOrder.date || nowStr,
     customer_note: savedOrder.customer_note || "",
@@ -2313,7 +2320,7 @@ export async function createAdminOrderAction(savedOrder: Order): Promise<Order> 
     sending_date: normalizeSendingDate(savedOrder.sending_date),
     pause_reason: savedOrder.pause_reason ? savedOrder.pause_reason.trim() : null,
     is_urgent: Boolean(savedOrder.is_urgent),
-    items: savedOrder.items || [],
+    items: resolvedItemsPlan.domainItems,
     notes: savedOrder.notes && savedOrder.notes.length > 0 ? savedOrder.notes : [],
     events:
       savedOrder.events && savedOrder.events.length > 0
@@ -2363,6 +2370,7 @@ export async function createAdminOrderAction(savedOrder: Order): Promise<Order> 
       shipping_total: shippingTotal,
       tax_total: 0,
       grand_total: grandTotal,
+      total_weight_kg: resolvedItemsPlan.totalWeightKg,
       advance_paid: advancePaid,
       amount_paid: finalAmountPaid,
       customer_note: savedOrder.customer_note || null,
@@ -2389,6 +2397,9 @@ export async function createAdminOrderAction(savedOrder: Order): Promise<Order> 
     const orderDbId = dbData.id;
     const orderNumber = dbData.order_number;
     createdOrder.id = orderNumber;
+    createdOrder.uuid = orderDbId;
+    createdOrder.db_id = orderDbId;
+    createdOrder.order_number = orderNumber;
     createdOrder.isFromDb = true;
     createdOrder.public_token = dbData.public_token;
 
@@ -2408,24 +2419,15 @@ export async function createAdminOrderAction(savedOrder: Order): Promise<Order> 
       }
     }
 
-    if (orderDbId && savedOrder.items && savedOrder.items.length > 0) {
+    if (orderDbId && resolvedItemsPlan.dbRows.length > 0) {
       try {
-        const candidateVarIds = savedOrder.items
-          .map((it) => it.variant_id || (it as any).variantId)
-          .filter((id) => isValidUuid(id));
+        const candidateVarIds = resolvedItemsPlan.dbRows
+          .map((it) => it.variant_id)
+          .filter((id): id is string => isValidUuid(id));
 
-        const varToProdMap = new Map<string, string>();
         const varStockMap = new Map<string, number>();
 
         if (candidateVarIds.length > 0) {
-          const { data: varsData } = await client
-            .from("product_variants")
-            .select("id, product_id")
-            .in("id", candidateVarIds);
-          (varsData || []).forEach((v: any) => {
-            if (v.id && v.product_id) varToProdMap.set(v.id, v.product_id);
-          });
-
           // Fetch stock levels to detect out-of-stock items
           const { data: invData } = await client
             .from("inventory_levels")
@@ -2439,33 +2441,22 @@ export async function createAdminOrderAction(savedOrder: Order): Promise<Order> 
           });
         }
 
-        const itemRows = savedOrder.items.map((it) => {
-          const isVarUuid = isValidUuid(it.variant_id);
-          const rawProdId = it.product_id || (it as any).productId;
-          const isProdUuid = isValidUuid(rawProdId);
-          const resolvedProdId = isProdUuid
-            ? rawProdId
-            : isVarUuid && it.variant_id
-            ? varToProdMap.get(it.variant_id) || null
-            : null;
+        const itemRows = resolvedItemsPlan.dbRows.map((row) => ({
+          order_id: orderDbId,
+          ...row,
+        }));
 
-          return {
-            order_id: orderDbId,
-            product_id: resolvedProdId,
-            variant_id: isVarUuid ? it.variant_id : null,
-            sku: it.sku || "SKU-ITEM",
-            product_name: it.product_name || "Molasses Product",
-            variant_name: it.variant_name || "Standard",
-            quantity: Math.max(1, Number(it.quantity) || 1),
-            unit_price: Math.max(0, Number(it.unit_price) || 0),
-          };
-        });
-
-        const { error: itemInsertErr } = await client
+        const { data: insertedItems, error: itemInsertErr } = await client
           .from("order_items")
-          .insert(itemRows);
+          .insert(itemRows)
+          .select();
         if (itemInsertErr) {
           console.error("Direct order_items insert error:", itemInsertErr);
+        } else if (Array.isArray(insertedItems) && insertedItems.length > 0) {
+          createdOrder.items = insertedItems.map((it: any, idx: number) => ({
+            ...(resolvedItemsPlan.domainItems[idx] || {}),
+            id: it.id || resolvedItemsPlan.domainItems[idx]?.id || `item-${idx}`,
+          }));
         }
 
         // Atomically reserve warehouse stock for active order statuses

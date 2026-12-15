@@ -313,6 +313,20 @@ export function syncOrderItemsToCartEntries(
       keyIndexMap.set(baseKey, entries.length);
     }
 
+    const resolvedWeightGrams =
+      (typeof item.weight_grams === "number" && Number.isFinite(item.weight_grams) && item.weight_grams > 0
+        ? item.weight_grams
+        : Number(item.weight_grams) > 0
+        ? Number(item.weight_grams)
+        : matched?.weight_grams) ?? null;
+
+    const resolvedWeightKg =
+      typeof item.weight_kg === "number" && Number.isFinite(item.weight_kg) && item.weight_kg > 0
+        ? item.weight_kg
+        : typeof resolvedWeightGrams === "number" && resolvedWeightGrams > 0
+        ? resolvedWeightGrams / 1000
+        : null;
+
     entries.push({
       key: entryKey,
       sku: matched?.sku || item.sku || `ITEM-${index + 1}`,
@@ -331,8 +345,8 @@ export function syncOrderItemsToCartEntries(
       quantity: qty,
       is_combo: item.is_combo ?? matched?.is_combo,
       combo_components: item.combo_components,
-      weight_grams: item.weight_grams ?? matched?.weight_grams ?? null,
-      weight_kg: item.weight_kg ?? null,
+      weight_grams: resolvedWeightGrams,
+      weight_kg: resolvedWeightKg,
       existing_item_id: item.id,
       stock_status: matched?.stock_status,
       available_qty: matched?.available_qty,
@@ -364,9 +378,23 @@ export function setCatalogProductQuantity(
   }
 
   if (targetIdx !== -1) {
-    return entries.map((entry, idx) =>
-      idx === targetIdx ? { ...entry, quantity: sanitizedQty } : entry
-    );
+    return entries.map((entry, idx) => {
+      if (idx !== targetIdx) return entry;
+      const nextWeightGrams =
+        typeof product.weight_grams === "number" && product.weight_grams > 0
+          ? product.weight_grams
+          : entry.weight_grams ?? null;
+      const nextWeightKg =
+        typeof nextWeightGrams === "number" && nextWeightGrams > 0
+          ? nextWeightGrams / 1000
+          : entry.weight_kg ?? null;
+      return {
+        ...entry,
+        quantity: sanitizedQty,
+        weight_grams: nextWeightGrams,
+        weight_kg: nextWeightKg,
+      };
+    });
   }
 
   const newEntry: PickerCartEntry = {

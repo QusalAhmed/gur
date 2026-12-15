@@ -1,5 +1,6 @@
 import { Order } from "@/types/order";
 import { getOrderEffectivePaid, isOrderDeliveredStatus } from "@/lib/order-payment-utils";
+import { resolveOrderWeightKg, formatWeightKgDisplay } from "@/lib/order-weight";
 
 export interface OrderCourierSnapshot {
   recipient_name: string;
@@ -9,6 +10,7 @@ export interface OrderCourierSnapshot {
   district: string;
   division: string;
   cod_amount: number;
+  total_weight_kg?: number;
 }
 
 export interface OrderReprintDiffItem {
@@ -39,6 +41,8 @@ export function buildOrderCourierSnapshot(order: Order): OrderCourierSnapshot {
   const effectivePaid = getOrderEffectivePaid(order);
   const codAmount = isPaid ? 0 : Math.max(0, Math.round(grandTotal - effectivePaid));
 
+  const totalWeightKg = resolveOrderWeightKg(order);
+
   return {
     recipient_name: recipientName,
     phone,
@@ -47,6 +51,7 @@ export function buildOrderCourierSnapshot(order: Order): OrderCourierSnapshot {
     district,
     division,
     cod_amount: codAmount,
+    total_weight_kg: totalWeightKg,
   };
 }
 
@@ -132,6 +137,19 @@ export function getOrderReprintDiff(order: Order): OrderReprintDiffItem[] {
       old: `৳${prevCod.toLocaleString()}`,
       new: `৳${current.cod_amount.toLocaleString()}`,
     });
+  }
+
+  // Only compare parcel weight when the printed snapshot recorded total_weight_kg
+  if (printed.total_weight_kg !== undefined && printed.total_weight_kg !== null) {
+    const prevWeight = Math.round(Number(printed.total_weight_kg) * 1000) / 1000;
+    const currWeight = current.total_weight_kg ?? 0;
+    if (Math.abs(currWeight - prevWeight) > 0.0005) {
+      diffs.push({
+        field: "Parcel Weight",
+        old: formatWeightKgDisplay(prevWeight),
+        new: formatWeightKgDisplay(currWeight),
+      });
+    }
   }
 
   return diffs;

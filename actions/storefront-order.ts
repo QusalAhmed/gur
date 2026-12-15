@@ -11,6 +11,7 @@ import { createNotificationInternal } from "@/lib/notifications-service";
 import { clampInt, isValidUuid, safePublicErrorMessage } from "@/lib/security";
 import { enqueueAndDispatch } from "@/lib/outbox";
 import { calculateAuthoritativeDeliveryCharge, getCachedDeliveryConfig } from "@/lib/delivery-charge";
+import { resolveOrderItemsWithWeightsInternal } from "@/lib/order-service";
 
 const tracer = trace.getTracer("gramayon");
 
@@ -754,6 +755,7 @@ export async function placeStorefrontOrderAction(
         shipping_total?: number | null;
         subtotal?: number | null;
         grand_total?: number | null;
+        total_weight_kg?: number | null;
       } | null = null;
 
       let wasPending = false;
@@ -811,7 +813,7 @@ export async function placeStorefrontOrderAction(
       if (validDraftToken) {
         const { data: foundByDraftToken } = await client
           .from("orders")
-          .select("id, order_number, public_token, draft_token, customer_phone, status, customer_name, customer_note, shipping_address, shipping_method_name, shipping_total, subtotal, grand_total")
+          .select("id, order_number, public_token, draft_token, customer_phone, status, customer_name, customer_note, shipping_address, shipping_method_name, shipping_total, subtotal, grand_total, total_weight_kg")
           .eq("draft_token", validDraftToken)
           .maybeSingle();
 
@@ -848,7 +850,7 @@ export async function placeStorefrontOrderAction(
         if (targetStatus === "pending") {
           const { data: foundById } = await client
             .from("orders")
-            .select("id, order_number, public_token, draft_token, customer_phone, status, customer_name, customer_note, shipping_address, shipping_method_name, shipping_total, subtotal, grand_total")
+            .select("id, order_number, public_token, draft_token, customer_phone, status, customer_name, customer_note, shipping_address, shipping_method_name, shipping_total, subtotal, grand_total, total_weight_kg")
             .eq("id", validatedOrderId)
             .eq("customer_phone", normalizedPhone)
             .in("status", ["pending", "incomplete_order"])
@@ -863,7 +865,7 @@ export async function placeStorefrontOrderAction(
           // targetStatus === "incomplete_order"
           const { data: foundById } = await client
             .from("orders")
-            .select("id, order_number, public_token, draft_token, customer_phone, status, customer_name, customer_note, shipping_address, shipping_method_name, shipping_total, subtotal, grand_total")
+            .select("id, order_number, public_token, draft_token, customer_phone, status, customer_name, customer_note, shipping_address, shipping_method_name, shipping_total, subtotal, grand_total, total_weight_kg")
             .eq("id", validatedOrderId)
             .eq("customer_phone", normalizedPhone)
             .maybeSingle();
@@ -910,7 +912,7 @@ export async function placeStorefrontOrderAction(
       if (existingOrder) {
         const { data: oldItems } = await client
           .from("order_items")
-          .select("id, order_id, product_id, variant_id, sku, product_name, variant_name, quantity, unit_price")
+          .select("id, order_id, product_id, variant_id, sku, product_name, variant_name, quantity, unit_price, weight_grams, is_combo, combo_components")
           .eq("order_id", existingOrder.id);
         previousItemsSnapshot = oldItems || [];
       }
@@ -984,6 +986,36 @@ export async function placeStorefrontOrderAction(
         ...(resolvedZone ? { zone: resolvedZone } : {}),
       };
 
+      const resolvedItemsPlan = hasItems
+        ? await resolveOrderItemsWithWeightsInternal(
+            client,
+            resolvedItems.map((item, idx) => {
+              const cleanSku =
+                (item.variantName || item.productName || "ITEM")
+                  .replace(/[^a-zA-Z0-9]/g, "")
+                  .slice(0, 10)
+                  .toUpperCase() || "STD";
+              return {
+                id: `sf-item-${idx}`,
+                sku: `GUR-${cleanSku}`,
+                product_id: item.productId,
+                product_name: item.productName || "খেজুরের খাঁটি গুড়",
+                variant_id: item.variantId,
+                variant_name: item.variantName || "1 kg",
+                quantity: Math.max(1, Math.floor(Number(item.quantity) || 1)),
+                unit_price: Math.max(0, Number(item.unitPrice) || 0),
+                line_total: Math.max(1, Math.floor(Number(item.quantity) || 1)) * Math.max(0, Number(item.unitPrice) || 0),
+              };
+            })
+          )
+        : null;
+
+      const resolvedTotalWeightKg = hasItems
+        ? resolvedItemsPlan?.totalWeightKg ?? 0
+        : existingOrder
+        ? Math.max(0, Number(existingOrder.total_weight_kg) || 0)
+        : 0;
+
       let orderDbId: string;
       let orderNumber: string;
       let publicToken: string | undefined;
@@ -1011,6 +1043,7 @@ export async function placeStorefrontOrderAction(
           tax_total: cleanTaxTotal,
           discount_total: cleanDiscountTotal,
           grand_total: cleanGrandTotal,
+          total_weight_kg: resolvedTotalWeightKg,
           customer_note: resolvedCustomerNote,
           ...(effectiveDraftToken && !existingOrder.draft_token ? { draft_token: effectiveDraftToken } : {}),
           ...(wasIncomplete && finalStatus === "pending" ? { placed_at: new Date().toISOString() } : {}),
@@ -1073,6 +1106,7 @@ export async function placeStorefrontOrderAction(
           tax_total: cleanTaxTotal,
           discount_total: cleanDiscountTotal,
           grand_total: cleanGrandTotal,
+          total_weight_kg: resolvedTotalWeightKg,
           advance_paid: 0,
           amount_paid: 0,
           customer_note: resolvedCustomerNote,
@@ -1144,7 +1178,7 @@ export async function placeStorefrontOrderAction(
           }
         }
 
-        const itemRows = resolvedItems.map((item) => {
+        const itemRows = resolvedItems.map((item, idx) => {
           const hasValidProd = validProdIds.has(item.productId);
           const hasValidVar = validVarIds.has(item.variantId);
           const resolvedProdId = hasValidProd
@@ -1157,16 +1191,23 @@ export async function placeStorefrontOrderAction(
               .slice(0, 10)
               .toUpperCase() || "STD";
 
-          const isCombo = hasValidVar && comboDetailsMap.has(item.variantId);
-          const comboComps = isCombo ? comboDetailsMap.get(item.variantId) || [] : [];
+          const planRow = resolvedItemsPlan?.dbRows[idx];
+          const isCombo = Boolean(planRow?.is_combo) || (hasValidVar && comboDetailsMap.has(item.variantId));
+          const comboComps =
+            planRow?.combo_components && planRow.combo_components.length > 0
+              ? planRow.combo_components
+              : isCombo
+              ? comboDetailsMap.get(item.variantId) || []
+              : [];
 
           const row: Record<string, any> = {
             order_id: orderDbId,
-            sku: `GUR-${cleanSku}`,
+            sku: planRow?.sku && planRow.sku !== "SKU-ITEM" ? planRow.sku : `GUR-${cleanSku}`,
             product_name: item.productName || "খেজুরের খাঁটি গুড়",
             variant_name: item.variantName || "1 kg",
             quantity: Math.max(1, Math.floor(Number(item.quantity) || 1)),
             unit_price: Math.max(0, Number(item.unitPrice) || 0),
+            weight_grams: planRow?.weight_grams ?? 0,
             is_combo: isCombo,
             combo_components: comboComps,
           };
@@ -1204,6 +1245,7 @@ export async function placeStorefrontOrderAction(
                 shipping_total: existingOrder.shipping_total,
                 subtotal: existingOrder.subtotal,
                 grand_total: existingOrder.grand_total,
+                total_weight_kg: existingOrder.total_weight_kg ?? 0,
                 customer_note: existingOrder.customer_note,
                 updated_at: new Date().toISOString(),
               })

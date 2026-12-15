@@ -30,6 +30,7 @@ import {
   PlayCircle,
   CalendarClock,
   Sparkles,
+  Scale,
 } from "lucide-react";
 import { lookupZipCodeAction } from "@/actions/ai-address";
 import type { ZipLookupResult } from "@/lib/gemini/zip-lookup";
@@ -100,6 +101,11 @@ import {
   getOrderAdvancePaid,
   getOrderAmountPaidAfterDelivery,
 } from "@/lib/order-payment-utils";
+import {
+  calculateOrderTotalWeightKg,
+  resolveOrderItemUnitWeightGrams,
+  formatWeightKgDisplay,
+} from "@/lib/order-weight";
 import {
   formatSendingDateDisplay,
   getDhakaTodayIsoDate,
@@ -644,6 +650,22 @@ export function OrderFormDialog({
         const grand_total = Math.max(0, subtotal - discount_total + shipping_total);
         const nowStr = new Date().toISOString();
 
+        const normalizedItems: OrderItem[] = valid.items.map((it) => {
+          const unitGrams = resolveOrderItemUnitWeightGrams(it, availableCatalogProducts);
+          return {
+            ...it,
+            weight_grams: unitGrams > 0 ? unitGrams : it.weight_grams ?? undefined,
+            weight_kg:
+              unitGrams > 0
+                ? Math.round((unitGrams / 1000) * 1000) / 1000
+                : it.weight_kg ?? undefined,
+          };
+        });
+        const totalWeightKg = calculateOrderTotalWeightKg(
+          normalizedItems,
+          availableCatalogProducts
+        );
+
         const isDelivered = isOrderDeliveredStatus(valid.status);
         let finalAdvancePaid = Math.min(grand_total, Math.max(0, Number(valid.advance_paid) || 0));
         let finalAmountPaid = isDelivered
@@ -780,7 +802,8 @@ export function OrderFormDialog({
             sending_date: normalizeSendingDate(valid.sending_date),
             pause_reason: valid.pause_reason ? valid.pause_reason.trim() : null,
             is_urgent: Boolean(valid.is_urgent),
-            items: valid.items as OrderItem[],
+            total_weight_kg: totalWeightKg,
+            items: normalizedItems,
             notes: (() => {
               const finalNotes: OrderNote[] = notesList.filter((n) => n.type !== "customer");
               if (newNoteClean && pendingType !== "customer") {
@@ -918,7 +941,8 @@ export function OrderFormDialog({
             date: valid.order_date
               ? fromDatetimeLocalString(valid.order_date)
               : (order.date || nowStr),
-            items: valid.items as OrderItem[],
+            total_weight_kg: totalWeightKg,
+            items: normalizedItems,
             notes: updatedNotes,
             events: [editEvent, ...(order.events || [])],
             attribution: (() => {
@@ -1043,10 +1067,18 @@ export function OrderFormDialog({
           pause_reason: order.pause_reason || "",
           is_urgent: Boolean(order.is_urgent),
           items: order.items
-            ? order.items.map((it) => ({
-                ...it,
-                package_type: it.package_type || detectItemPackageType(it.variant_name),
-              }))
+            ? order.items.map((it) => {
+                const unitGrams = resolveOrderItemUnitWeightGrams(it, availableCatalogProducts);
+                return {
+                  ...it,
+                  package_type: it.package_type || detectItemPackageType(it.variant_name),
+                  weight_grams: unitGrams > 0 ? unitGrams : it.weight_grams,
+                  weight_kg:
+                    unitGrams > 0
+                      ? Math.round((unitGrams / 1000) * 1000) / 1000
+                      : it.weight_kg,
+                };
+              })
             : [],
         });
       } else {
@@ -2935,6 +2967,10 @@ export function OrderFormDialog({
                 <form.Subscribe selector={(state) => state.values.items}>
                   {(items) => {
                     const itemsSubtotal = items.reduce((sum, it) => sum + it.line_total, 0);
+                    const itemsTotalWeightKg = calculateOrderTotalWeightKg(
+                      items,
+                      availableCatalogProducts
+                    );
 
                     return (
                       <>
@@ -2963,11 +2999,17 @@ export function OrderFormDialog({
                             </div>
                           </div>
 
-                          <div className="flex items-center justify-between sm:justify-end gap-3 w-full sm:w-auto shrink-0">
-                            <div className="text-xs text-muted-foreground">
-                              Items Subtotal:{" "}
-                              <span className="font-mono font-bold text-foreground">
-                                ৳ {itemsSubtotal.toLocaleString()}
+                          <div className="flex flex-wrap items-center justify-between sm:justify-end gap-3 w-full sm:w-auto shrink-0">
+                            <div className="flex items-center gap-3 text-xs text-muted-foreground">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/20 text-amber-800 dark:text-amber-300 font-mono font-semibold">
+                                <Scale className="h-3 w-3 text-amber-600 shrink-0" />
+                                {formatWeightKgDisplay(itemsTotalWeightKg)}
+                              </span>
+                              <span>
+                                Items Subtotal:{" "}
+                                <span className="font-mono font-bold text-foreground">
+                                  ৳ {itemsSubtotal.toLocaleString()}
+                                </span>
                               </span>
                             </div>
                             <Button
@@ -3020,6 +3062,14 @@ export function OrderFormDialog({
                                   (p) => p.sku === item.sku || p.variant_id === item.variant_id
                                 );
                                 const imgUrl = catalogProd?.image;
+                                const unitGrams = resolveOrderItemUnitWeightGrams(
+                                  item,
+                                  availableCatalogProducts
+                                );
+                                const lineWeightKg =
+                                  unitGrams > 0
+                                    ? Math.round(((unitGrams * item.quantity) / 1000) * 1000) / 1000
+                                    : 0;
 
                                 return (
                                   <div
@@ -3050,6 +3100,14 @@ export function OrderFormDialog({
                                                 className="text-[11px] py-0 px-1.5 h-5 border-amber-600/30 text-amber-700 dark:text-amber-400 font-medium"
                                               >
                                                 {item.variant_name}
+                                              </Badge>
+                                            )}
+                                            {lineWeightKg > 0 && (
+                                              <Badge
+                                                variant="outline"
+                                                className="text-[11px] py-0 px-1.5 h-5 font-mono font-semibold border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                                              >
+                                                {formatWeightKgDisplay(lineWeightKg)}
                                               </Badge>
                                             )}
                                             <span className="text-[10px] font-mono text-muted-foreground break-all">
@@ -3189,6 +3247,14 @@ export function OrderFormDialog({
                                       (p) => p.sku === item.sku || p.variant_id === item.variant_id
                                     );
                                     const imgUrl = catalogProd?.image;
+                                    const unitGrams = resolveOrderItemUnitWeightGrams(
+                                      item,
+                                      availableCatalogProducts
+                                    );
+                                    const lineWeightKg =
+                                      unitGrams > 0
+                                        ? Math.round(((unitGrams * item.quantity) / 1000) * 1000) / 1000
+                                        : 0;
 
                                     return (
                                       <tr key={item.id} className="hover:bg-muted/30 transition-colors">
@@ -3209,7 +3275,7 @@ export function OrderFormDialog({
                                               <p className="font-medium text-foreground text-sm truncate max-w-sm sm:max-w-md">
                                                 {item.product_name}
                                               </p>
-                                              <div className="flex items-center gap-1.5 mt-0.5">
+                                              <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
                                                 {item.variant_name && (
                                                   <Badge
                                                     variant="outline"
@@ -3217,6 +3283,11 @@ export function OrderFormDialog({
                                                   >
                                                     {item.variant_name}
                                                   </Badge>
+                                                )}
+                                                {lineWeightKg > 0 && (
+                                                  <span className="text-xs font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                                                    • {formatWeightKgDisplay(lineWeightKg)}
+                                                  </span>
                                                 )}
                                                 <span className="text-xs font-mono text-muted-foreground">
                                                   SKU: {item.sku}
@@ -3318,8 +3389,14 @@ export function OrderFormDialog({
                               </table>
                             </div>
 
-                            <div className="flex items-center justify-between text-xs text-muted-foreground pt-1 px-1">
-                              <span>Total {items.length} product line{items.length !== 1 ? "s" : ""}</span>
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground pt-1 px-1">
+                              <div className="flex items-center gap-3">
+                                <span>Total {items.length} product line{items.length !== 1 ? "s" : ""}</span>
+                                <span className="inline-flex items-center gap-1 font-mono font-semibold text-foreground">
+                                  <Scale className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                                  Total Weight: {formatWeightKgDisplay(itemsTotalWeightKg)}
+                                </span>
+                              </div>
                               <span>
                                 Items Subtotal:{" "}
                                 <strong className="text-foreground font-mono">
@@ -3909,6 +3986,10 @@ export function OrderFormDialog({
                         }
 
                         const subtotal = items.reduce((sum, it) => sum + it.line_total, 0);
+                        const totalWeightKg = calculateOrderTotalWeightKg(
+                          items,
+                          availableCatalogProducts
+                        );
                         const shipping = Number(shipping_total) || 0;
                         const discount = Number(discount_total) || 0;
                         const grandTotal = Math.max(0, subtotal - discount + shipping);
@@ -4192,6 +4273,10 @@ export function OrderFormDialog({
                     <form.Subscribe selector={orderSummarySelector}>
                       {({ status, items, shipping_total, discount_total, payment, advance_paid, amount_paid }) => {
                         const subtotal = items.reduce((sum, it) => sum + it.line_total, 0);
+                        const totalWeightKg = calculateOrderTotalWeightKg(
+                          items,
+                          availableCatalogProducts
+                        );
                         const shipping = Number(shipping_total) || 0;
                         const discount = Number(discount_total) || 0;
                         const grandTotal = Math.max(0, subtotal - discount + shipping);
@@ -4217,6 +4302,16 @@ export function OrderFormDialog({
                                 <span className="font-mono">- ৳ {discount.toLocaleString()}</span>
                               </div>
                             )}
+                            <div className="flex justify-between items-center text-foreground font-semibold pt-0.5">
+                              <span>Total Parcel Weight</span>
+                              <Badge
+                                variant="outline"
+                                className="font-mono text-xs bg-amber-500/10 text-amber-900 dark:text-amber-200 border-amber-300 dark:border-amber-700"
+                              >
+                                <Scale className="h-3 w-3 mr-1 text-amber-600 shrink-0" />
+                                {formatWeightKgDisplay(totalWeightKg)}
+                              </Badge>
+                            </div>
 
                             <div className="border-t pt-2.5 mt-2 flex justify-between items-baseline font-bold text-base text-foreground">
                               <span>Net Total Payable</span>
@@ -4279,17 +4374,32 @@ export function OrderFormDialog({
               <form.Subscribe selector={footerPayableSelector}>
                 {({ items, shipping_total, discount_total }) => {
                   const subtotal = items.reduce((sum, it) => sum + it.line_total, 0);
+                  const totalWeightKg = calculateOrderTotalWeightKg(
+                    items,
+                    availableCatalogProducts
+                  );
                   const shipping = Number(shipping_total) || 0;
                   const discount = Number(discount_total) || 0;
                   const grandTotal = Math.max(0, subtotal - discount + shipping);
                   return (
-                    <div className="text-left min-w-0">
-                      <span className="text-[10px] sm:text-[11px] text-muted-foreground block leading-tight">
-                        Net Payable
-                      </span>
-                      <span className="font-mono font-bold text-sm sm:text-base text-amber-600 dark:text-amber-400 tabular-nums">
-                        ৳ {grandTotal.toLocaleString()}
-                      </span>
+                    <div className="flex items-center gap-4 text-left min-w-0">
+                      <div>
+                        <span className="text-[10px] sm:text-[11px] text-muted-foreground block leading-tight">
+                          Net Payable
+                        </span>
+                        <span className="font-mono font-bold text-sm sm:text-base text-amber-600 dark:text-amber-400 tabular-nums">
+                          ৳ {grandTotal.toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="border-l pl-3">
+                        <span className="text-[10px] sm:text-[11px] text-muted-foreground block leading-tight">
+                          Parcel Weight
+                        </span>
+                        <span className="inline-flex items-center gap-1 font-mono font-semibold text-xs sm:text-sm text-foreground tabular-nums">
+                          <Scale className="h-3 w-3 text-amber-600 shrink-0" />
+                          {formatWeightKgDisplay(totalWeightKg)}
+                        </span>
+                      </div>
                     </div>
                   );
                 }}

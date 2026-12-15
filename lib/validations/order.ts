@@ -272,6 +272,19 @@ export const orderItemSchema = z.object({
   unit_price: z.coerce.number().min(0, "Unit price cannot be negative"),
   line_total: z.coerce.number().min(0, "Line total cannot be negative"),
   variant_id: z.string().nullable().optional(),
+  product_id: z.string().nullable().optional(),
+  image: z.string().nullable().optional(),
+  package_type: z.string().nullable().optional(),
+  product_name_bn: z.string().nullable().optional(),
+  variant_name_bn: z.string().nullable().optional(),
+  is_combo: z.boolean().optional(),
+  combo_components: z
+    .array(z.any())
+    .nullable()
+    .optional()
+    .transform((v) => (v === null ? undefined : v)),
+  weight_grams: z.coerce.number().min(0).nullable().optional(),
+  weight_kg: z.coerce.number().min(0).nullable().optional(),
 });
 
 /**

@@ -97,6 +97,7 @@ import {
   bulkDeleteOrdersAction,
   updateOrderDispatchSettingsAction,
   bulkUpdateOrderDispatchSettingsAction,
+  type GetOrdersResult,
 } from "@/actions/orders";
 import { DispatchScheduleDialog } from "@/components/admin/orders/dispatch-schedule-dialog";
 import {
@@ -775,8 +776,15 @@ export function OrdersClient() {
     mutationFn: (updated: Order) => updateAdminOrderAction(updated),
     onSuccess: (updated) => {
       // 1. Immediately update TanStack Query cache so all hooks and tables see fresh data without waiting for network refetch
-      queryClient.setQueryData<Order[]>(["admin", "orders"], (old = []) =>
-        old.map((o) => (o.id === updated.id ? updated : o))
+      queryClient.setQueriesData<GetOrdersResult>(
+        { queryKey: ["admin", "orders"] },
+        (old) =>
+          old && Array.isArray(old.orders)
+            ? {
+                ...old,
+                orders: old.orders.map((o) => (o.id === updated.id ? updated : o)),
+              }
+            : old
       );
       queryClient.invalidateQueries({ queryKey: ["admin", "orders"] });
       queryClient.invalidateQueries({ queryKey: ["admin", "customer-phone-lookup"] });
@@ -872,8 +880,15 @@ export function OrdersClient() {
     onSuccess: (result, variables) => {
       if (!result || !result.order) return;
       const updated = result.order;
-      queryClient.setQueryData<Order[]>(["admin", "orders"], (old = []) =>
-        old.map((o) => (o.id === updated.id ? updated : o))
+      queryClient.setQueriesData<GetOrdersResult>(
+        { queryKey: ["admin", "orders"] },
+        (old) =>
+          old && Array.isArray(old.orders)
+            ? {
+                ...old,
+                orders: old.orders.map((o) => (o.id === updated.id ? updated : o)),
+              }
+            : old
       );
       queryClient.invalidateQueries({ queryKey: ["admin", "orders"] });
       if (selectedOrder?.id === updated.id) {
@@ -2167,8 +2182,15 @@ export function OrdersClient() {
 
       if (res.success && res.order) {
         const finalOrder = res.order;
-        queryClient.setQueryData<Order[]>(["admin", "orders"], (old = []) =>
-          old.map((o) => (o.id === finalOrder.id ? finalOrder : o))
+        queryClient.setQueriesData<GetOrdersResult>(
+          { queryKey: ["admin", "orders"] },
+          (old) =>
+            old && Array.isArray(old.orders)
+              ? {
+                  ...old,
+                  orders: old.orders.map((o) => (o.id === finalOrder.id ? finalOrder : o)),
+                }
+              : old
         );
         queryClient.invalidateQueries({ queryKey: ["admin", "orders"] });
         if (selectedOrder?.id === finalOrder.id) {

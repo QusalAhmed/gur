@@ -29,6 +29,10 @@ import {
 } from "@/lib/phone";
 import { sanitizeCourierName } from "@/lib/validations/order";
 import { getOrderAmountPaidAfterDelivery } from "@/lib/order-payment-utils";
+import {
+  resolveOrderItemUnitWeightGrams,
+  calculateOrderTotalWeightKg,
+} from "@/lib/order-weight";
 
 export {
   parseDatabaseError,
@@ -335,7 +339,26 @@ export function formatDbOrderRecord(data: any): Order {
   const nowStr = new Date().toISOString();
   const rawItems = data.order_items || data.items || [];
   const items: OrderItem[] = rawItems.map((it: any, idx: number) => {
-    const weightGrams = Number(it.weight_grams) || Number(it.product_variants?.weight_grams) || 0;
+    const rawComboComps = Array.isArray(it.combo_components) ? it.combo_components : [];
+    const weightGrams = resolveOrderItemUnitWeightGrams({
+      variant_id: it.variant_id,
+      sku: it.sku,
+      product_name: it.product_name,
+      product_name_bn:
+        it.product_name_bn ||
+        it.products?.name_bn ||
+        it.product_variants?.products?.name_bn ||
+        null,
+      variant_name: it.variant_name,
+      variant_name_bn: it.variant_name_bn || it.product_variants?.name_bn || null,
+      quantity: Number(it.quantity) || 1,
+      weight_grams:
+        Number(it.weight_grams) > 0
+          ? Number(it.weight_grams)
+          : Number(it.product_variants?.weight_grams) || 0,
+      is_combo: Boolean(it.is_combo),
+      combo_components: rawComboComps,
+    });
     return {
       id: it.id || `item-db-${idx}-${it.sku}`,
       sku: it.sku || "",
@@ -354,9 +377,9 @@ export function formatDbOrderRecord(data: any): Order {
         null,
       variant_name_bn: it.variant_name_bn || it.product_variants?.name_bn || null,
       is_combo: Boolean(it.is_combo),
-      combo_components: Array.isArray(it.combo_components) ? it.combo_components : [],
+      combo_components: rawComboComps,
       weight_grams: weightGrams,
-      weight_kg: weightGrams > 0 ? Number((weightGrams / 1000).toFixed(2)) : undefined,
+      weight_kg: weightGrams > 0 ? Math.round((weightGrams / 1000) * 1000) / 1000 : undefined,
     };
   });
 
@@ -436,10 +459,13 @@ export function formatDbOrderRecord(data: any): Order {
     is_urgent: !!data.is_urgent,
     total_weight_kg: (() => {
       if (data.total_weight_kg !== undefined && data.total_weight_kg !== null && Number(data.total_weight_kg) > 0) {
-        return Number(Number(data.total_weight_kg).toFixed(2));
+        return Math.round(Number(data.total_weight_kg) * 1000) / 1000;
       }
-      const sumGrams = items.reduce((acc, it) => acc + ((it.weight_grams || 0) * (it.quantity || 1)), 0);
-      return sumGrams > 0 ? Number((sumGrams / 1000).toFixed(2)) : undefined;
+      if (items.length === 0) {
+        return 0;
+      }
+      const computed = calculateOrderTotalWeightKg(items);
+      return computed > 0 ? computed : 0;
     })(),
     items,
     notes: Array.isArray(data.order_notes)

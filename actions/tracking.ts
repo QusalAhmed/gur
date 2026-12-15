@@ -9,6 +9,7 @@ import {
   getOrderAmountPaidAfterDelivery,
   getOrderDueBalance,
 } from "@/lib/order-payment-utils";
+import { resolveOrderItemUnitWeightGrams } from "@/lib/order-weight";
 import type {
   ParcelTrackingData,
   ParcelTrackingResult,
@@ -189,7 +190,7 @@ export async function getParcelTrackingAction(
     // 2. Fetch Order Items
     const { data: rawItems } = await supabase
       .from("order_items")
-      .select("id, product_id, variant_id, product_name, variant_name, quantity, unit_price, line_total, weight_grams, sku")
+      .select("id, product_id, variant_id, product_name, variant_name, quantity, unit_price, line_total, weight_grams, is_combo, combo_components, sku")
       .eq("order_id", order.id);
 
     // 3. Fetch authentic original product pictures from product_images and storefront catalog
@@ -232,8 +233,17 @@ export async function getParcelTrackingAction(
     }
 
     const items: ParcelTrackingItem[] = (rawItems || []).map((item) => {
-      const wGrams = Number(item.weight_grams) || 0;
-      const wKg = wGrams > 0 ? wGrams / 1000 : 1;
+      const wGrams = resolveOrderItemUnitWeightGrams({
+        variant_id: item.variant_id,
+        sku: item.sku,
+        product_name: item.product_name,
+        variant_name: item.variant_name,
+        quantity: Number(item.quantity) || 1,
+        weight_grams: Number(item.weight_grams) || 0,
+        is_combo: Boolean((item as any).is_combo),
+        combo_components: (item as any).combo_components,
+      });
+      const wKg = wGrams > 0 ? Math.round((wGrams / 1000) * 1000) / 1000 : 1;
 
       // Resolution hierarchy for original product photos:
       // 1. Exact variant image from product_images

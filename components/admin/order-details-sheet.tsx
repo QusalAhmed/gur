@@ -115,6 +115,11 @@ import {
 import { updateAdminOrderAction, updateOrderDispatchSettingsAction } from "@/actions/orders";
 import { DispatchScheduleDialog } from "@/components/admin/orders/dispatch-schedule-dialog";
 import {
+  formatWeightKgDisplay,
+  resolveOrderItemUnitWeightGrams,
+  resolveOrderWeightKg,
+} from "@/lib/order-weight";
+import {
   formatSendingDateDisplay,
   getOrderDispatchHoldState,
 } from "@/lib/order-dispatch";
@@ -1554,6 +1559,11 @@ export function OrderDetailsSheet({
                       <TableBody>
                         {order.items.map((item) => {
                           const thumbnail = getProductThumbnail(item);
+                          const unitGrams = resolveOrderItemUnitWeightGrams(item);
+                          const lineWeightKg =
+                            unitGrams > 0
+                              ? Math.round(((unitGrams * item.quantity) / 1000) * 1000) / 1000
+                              : 0;
                           return (
                             <TableRow key={item.id} className="text-xs sm:text-sm hover:bg-muted/30">
                               <TableCell className="py-2.5">
@@ -1589,9 +1599,9 @@ export function OrderDetailsSheet({
                                       {item.variant_name && (
                                         <span>{item.variant_name}</span>
                                       )}
-                                      {(item as any).weight_grams ? (
+                                      {lineWeightKg > 0 ? (
                                         <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                                          • {(((item as any).weight_grams / 1000) * item.quantity).toLocaleString()} kg
+                                          • {formatWeightKgDisplay(lineWeightKg)}
                                         </span>
                                       ) : null}
                                       {item.variant_name && item.sku && <span>•</span>}
@@ -1685,7 +1695,7 @@ export function OrderDetailsSheet({
                   <div className="flex justify-between items-center text-foreground font-semibold">
                     <span>Total Weight (Parcel)</span>
                     <Badge variant="outline" className="font-mono text-xs bg-amber-500/10 text-amber-900 dark:text-amber-200 border-amber-300 dark:border-amber-700">
-                      {((order as any).total_weight_kg || 0).toLocaleString()} kg
+                      {formatWeightKgDisplay(resolveOrderWeightKg(order))}
                     </Badge>
                   </div>
                 </div>
