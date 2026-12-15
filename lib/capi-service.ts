@@ -12,6 +12,8 @@ import {
 import {
   sendCapiEvents,
   formatPhoneForMeta,
+  resolveMetaEventTimeSeconds,
+  resolveOrderPurchaseEventTimeSeconds,
   type CapiEventParams,
   type CapiUserData,
   type CapiContentItem,
@@ -250,6 +252,9 @@ export async function dispatchCapiEventWithQueue(
       `evt_${String(event.eventName || "event").toLowerCase()}_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
 
     event.eventId = resolvedEventId;
+    event.eventTime = resolveMetaEventTimeSeconds(
+      event.eventTime ?? (event as any).event_time
+    );
     if (event.customData && !event.customData.event_id) {
       event.customData.event_id = resolvedEventId;
     }
@@ -636,6 +641,8 @@ export async function sendCapiInitiateCheckoutInternal(params: {
 
 export async function sendCapiPurchaseInternal(params: {
   eventId?: string;
+  eventTime?: number | string | null;
+  placedAt?: string | null;
   orderId?: string;
   orderNumber?: string;
   items: {
@@ -703,10 +710,15 @@ export async function sendCapiPurchaseInternal(params: {
           }
         : undefined;
 
+    const resolvedEventTime = resolveMetaEventTimeSeconds(
+      params.eventTime ?? (params as any).event_time ?? params.placedAt
+    );
+
     return await dispatchCapiEventWithQueue(
       {
         eventName: "Purchase",
         eventId: effectiveEventId,
+        eventTime: resolvedEventTime,
         eventSourceUrl,
         userData,
         customData: {
@@ -1120,7 +1132,7 @@ export async function triggerCapiPurchaseInternal(
     let query = client
       .from("orders")
       .select(
-        "id, order_number, public_token, channel, status, grand_total, customer_name, customer_phone, shipping_phone, shipping_address, currency, attribution, order_items(id, product_id, variant_id, sku, product_name, variant_name, quantity, unit_price, line_total)"
+        "id, order_number, public_token, channel, status, grand_total, customer_name, customer_phone, shipping_phone, shipping_address, currency, placed_at, confirmed_at, created_at, attribution, order_items(id, product_id, variant_id, sku, product_name, variant_name, quantity, unit_price, line_total)"
       );
 
     if (isValidUuid(cleanId)) {
@@ -1278,6 +1290,13 @@ export async function triggerCapiPurchaseInternal(
       actionSource = "phone_call";
     }
 
+    const eventTime = resolveOrderPurchaseEventTimeSeconds({
+      placedAt: orderRow.placed_at,
+      createdAt: orderRow.created_at,
+      metaCreatedAt: metaTracking.created_at,
+      confirmedAt: orderRow.confirmed_at,
+    });
+
     const idempotencyKey = metaTracking.purchase_event_error
       ? `capi-purchase-${eventId}-retry-${Date.now()}`
       : `capi-purchase-${eventId}`;
@@ -1286,6 +1305,7 @@ export async function triggerCapiPurchaseInternal(
       {
         eventName: "Purchase",
         eventId,
+        eventTime,
         eventSourceUrl: metaTracking.event_source_url || undefined,
         actionSource,
         userData,

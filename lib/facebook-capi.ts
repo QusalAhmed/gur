@@ -4,6 +4,12 @@ import { parseBdPhone } from "@/lib/phone";
 export const FB_PIXEL_ID =
   process.env.NEXT_PUBLIC_FACEBOOK_PIXEL_ID || "1234708877758735";
 
+/**
+ * Meta Conversions API rejects events older than 7 days from receipt time.
+ * Keep a 5-minute safety margin so queued/batched events near the boundary never fail.
+ */
+export const MAX_META_CAPI_EVENT_AGE_SECONDS = 7 * 24 * 60 * 60 - 300;
+
 export interface CapiUserData {
   ph?: string | null; // Raw or normalized phone - will be formatted and SHA-256 hashed
   em?: string | null; // Email - will be trimmed, lowercased, and SHA-256 hashed
@@ -51,10 +57,122 @@ export interface CapiEventParams {
   eventId?: string;
   event_id?: string;
   eventID?: string;
+  eventTime?: number; // Unix timestamp in seconds
   eventSourceUrl?: string;
   actionSource?: "website" | "phone_call" | "chat" | "email" | "other" | "system_generated";
   userData: CapiUserData;
   customData?: CapiCustomData;
+}
+
+/**
+ * Parses an ISO date string, Date instance, or Unix timestamp (seconds or ms)
+ * into integer Unix epoch seconds. Returns undefined when invalid.
+ */
+export function parseOrderTimestampToUnixSeconds(
+  input?: string | number | Date | null
+): number | undefined {
+  if (input === null || input === undefined) return undefined;
+
+  if (typeof input === "number") {
+    if (!Number.isFinite(input) || input <= 0) return undefined;
+    return input > 1e12 ? Math.floor(input / 1000) : Math.floor(input);
+  }
+
+  if (input instanceof Date) {
+    const ms = input.getTime();
+    return Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 1000) : undefined;
+  }
+
+  if (typeof input === "string") {
+    const trimmed = input.trim();
+    if (!trimmed) return undefined;
+    if (/^\d+(\.\d+)?$/.test(trimmed)) {
+      const numeric = Number(trimmed);
+      if (!Number.isFinite(numeric) || numeric <= 0) return undefined;
+      return numeric > 1e12 ? Math.floor(numeric / 1000) : Math.floor(numeric);
+    }
+    const ms = Date.parse(trimmed);
+    return Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 1000) : undefined;
+  }
+
+  return undefined;
+}
+
+/**
+ * Resolves a Meta CAPI `event_time` (Unix seconds) safely:
+ * - Clamps future timestamps to `nowSeconds`
+ * - Falls back to `nowSeconds` if missing, invalid, or older than Meta's 7-day intake window
+ */
+export function resolveMetaEventTimeSeconds(
+  rawEventTime?: string | number | Date | null,
+  nowSeconds: number = Math.floor(Date.now() / 1000)
+): number {
+  const safeNow =
+    Number.isFinite(nowSeconds) && nowSeconds > 0
+      ? Math.floor(nowSeconds)
+      : Math.floor(Date.now() / 1000);
+
+  const candidate = parseOrderTimestampToUnixSeconds(rawEventTime);
+  if (candidate === undefined) {
+    return safeNow;
+  }
+
+  if (candidate > safeNow) {
+    return safeNow;
+  }
+
+  if (safeNow - candidate > MAX_META_CAPI_EVENT_AGE_SECONDS) {
+    return safeNow;
+  }
+
+  return candidate;
+}
+
+/**
+ * Picks the best Meta CAPI `event_time` for an order Purchase event:
+ * prefers the original order placement timestamp (`placedAt` -> `createdAt` -> `metaCreatedAt`)
+ * when within Meta's 7-day window, otherwise falls back to `confirmedAt` (if within 7 days) or now.
+ */
+export function resolveOrderPurchaseEventTimeSeconds(
+  timestamps: {
+    placedAt?: string | number | Date | null;
+    createdAt?: string | number | Date | null;
+    metaCreatedAt?: string | number | Date | null;
+    confirmedAt?: string | number | Date | null;
+  },
+  nowSeconds: number = Math.floor(Date.now() / 1000)
+): number {
+  const safeNow =
+    Number.isFinite(nowSeconds) && nowSeconds > 0
+      ? Math.floor(nowSeconds)
+      : Math.floor(Date.now() / 1000);
+
+  const placementCandidates = [
+    timestamps.placedAt,
+    timestamps.createdAt,
+    timestamps.metaCreatedAt,
+  ];
+
+  for (const raw of placementCandidates) {
+    const parsed = parseOrderTimestampToUnixSeconds(raw);
+    if (parsed !== undefined) {
+      if (parsed > safeNow) {
+        return safeNow;
+      }
+      if (safeNow - parsed <= MAX_META_CAPI_EVENT_AGE_SECONDS) {
+        return parsed;
+      }
+      // Placement date exceeded Meta's 7-day window; try confirmedAt before falling back to now
+      break;
+    }
+  }
+
+  const confirmedParsed = parseOrderTimestampToUnixSeconds(timestamps.confirmedAt);
+  if (confirmedParsed !== undefined) {
+    return resolveMetaEventTimeSeconds(confirmedParsed, safeNow);
+  }
+
+  return safeNow;
 }
 
 /**
@@ -187,9 +305,14 @@ export async function sendCapiEvents(
       (event.customData?.eventId && String(event.customData.eventId).trim()) ||
       `evt_${String(event.eventName || "event").toLowerCase()}_${nowSeconds}_${crypto.randomBytes(6).toString("hex")}`;
 
+    const resolvedEventTime = resolveMetaEventTimeSeconds(
+      event.eventTime ?? (event as any).event_time,
+      nowSeconds
+    );
+
     const payloadEvent: Record<string, any> = {
       event_name: event.eventName,
-      event_time: nowSeconds,
+      event_time: resolvedEventTime,
       event_id: effectiveEventId,
       action_source: event.actionSource || "website",
       user_data: formattedUserData,

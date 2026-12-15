@@ -179,6 +179,11 @@ vi.mock("@/lib/supabase/admin", () => ({
 import { dispatchOrderStatusSms } from "@/lib/sms/smsbangladesh";
 import { triggerCapiPurchaseInternal } from "@/lib/capi-service";
 import { mergeOrderAttribution } from "@/lib/order-attribution";
+import {
+  MAX_META_CAPI_EVENT_AGE_SECONDS,
+  resolveMetaEventTimeSeconds,
+  resolveOrderPurchaseEventTimeSeconds,
+} from "@/lib/facebook-capi";
 
 describe("SMS attribution preservation & unified meta.capi.event Purchase flow", () => {
   beforeEach(() => {
@@ -338,5 +343,132 @@ describe("SMS attribution preservation & unified meta.capi.event Purchase flow",
     );
     expect(inngestRoute).toContain("metaCapiBatchDispatcherFunction");
     expect(inngestRoute).not.toContain("metaCapiPurchaseFunction");
+  });
+
+  it("uses order placed_at as eventTime when an order placed yesterday is confirmed today", async () => {
+    const yesterdayMs = Date.now() - 24 * 60 * 60 * 1000;
+    const yesterdayIso = new Date(yesterdayMs).toISOString();
+    const expectedUnixSeconds = Math.floor(yesterdayMs / 1000);
+
+    mockState.orderRow.placed_at = yesterdayIso;
+    mockState.orderRow.confirmed_at = new Date().toISOString();
+    mockInngestSend.mockResolvedValueOnce({ ids: ["inngest-purchase-yesterday"] });
+
+    const capiRes = await triggerCapiPurchaseInternal("MOL-2612-00070");
+    expect(capiRes.success).toBe(true);
+    expect(capiRes.queued).toBe(true);
+
+    const queued = mockInngestSend.mock.calls[0][0];
+    expect(queued.data.event.eventTime).toBe(expectedUnixSeconds);
+  });
+
+  it("falls back to confirmed_at (not >7 day old placed_at) so Meta does not reject stale orders", async () => {
+    const tenDaysAgoIso = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString();
+    const oneHourAgoMs = Date.now() - 60 * 60 * 1000;
+    const oneHourAgoIso = new Date(oneHourAgoMs).toISOString();
+
+    mockState.orderRow.placed_at = tenDaysAgoIso;
+    mockState.orderRow.confirmed_at = oneHourAgoIso;
+    mockInngestSend.mockResolvedValueOnce({ ids: ["inngest-purchase-stale"] });
+
+    const capiRes = await triggerCapiPurchaseInternal("MOL-2612-00070");
+    expect(capiRes.success).toBe(true);
+
+    const queued = mockInngestSend.mock.calls[0][0];
+    expect(queued.data.event.eventTime).toBe(Math.floor(oneHourAgoMs / 1000));
+  });
+
+  it("resolveOrderPurchaseEventTimeSeconds and resolveMetaEventTimeSeconds enforce Meta 7-day & future bounds", () => {
+    const nowSec = 1_800_000_000;
+    const yesterdaySec = nowSec - 86_400;
+    const eightDaysAgoSec = nowSec - 8 * 86_400;
+
+    expect(
+      resolveOrderPurchaseEventTimeSeconds(
+        {
+          placedAt: new Date(yesterdaySec * 1000).toISOString(),
+          confirmedAt: new Date(nowSec * 1000).toISOString(),
+        },
+        nowSec
+      )
+    ).toBe(yesterdaySec);
+
+    // Falls back to createdAt when placedAt is absent
+    expect(
+      resolveOrderPurchaseEventTimeSeconds(
+        {
+          placedAt: null,
+          createdAt: new Date(yesterdaySec * 1000).toISOString(),
+        },
+        nowSec
+      )
+    ).toBe(yesterdaySec);
+
+    // Older than 7 days falls back to confirmedAt or now
+    expect(
+      resolveOrderPurchaseEventTimeSeconds(
+        {
+          placedAt: new Date(eightDaysAgoSec * 1000).toISOString(),
+          confirmedAt: new Date((nowSec - 300) * 1000).toISOString(),
+        },
+        nowSec
+      )
+    ).toBe(nowSec - 300);
+
+    // Boundary inside MAX_META_CAPI_EVENT_AGE_SECONDS is preserved; older falls back to now
+    expect(resolveMetaEventTimeSeconds(nowSec - MAX_META_CAPI_EVENT_AGE_SECONDS, nowSec)).toBe(
+      nowSec - MAX_META_CAPI_EVENT_AGE_SECONDS
+    );
+    expect(resolveMetaEventTimeSeconds(nowSec - MAX_META_CAPI_EVENT_AGE_SECONDS - 1, nowSec)).toBe(
+      nowSec
+    );
+
+    // Future timestamps clamp to now; millisecond values normalize to seconds
+    expect(resolveMetaEventTimeSeconds(nowSec + 600, nowSec)).toBe(nowSec);
+    expect(resolveMetaEventTimeSeconds(yesterdaySec * 1000, nowSec)).toBe(yesterdaySec);
+  });
+
+  it("sendCapiEvents sends event_time from event.eventTime to Meta Graph API", async () => {
+    const actualCapi = await vi.importActual<typeof import("@/lib/facebook-capi")>(
+      "@/lib/facebook-capi"
+    );
+
+    const fetchSpy = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ events_received: 1 }),
+    });
+    vi.stubGlobal("fetch", fetchSpy);
+
+    const prevToken = process.env.FACEBOOK_CAPI_ACCESS_TOKEN;
+    const prevPixelId = process.env.NEXT_PUBLIC_FACEBOOK_PIXEL_ID;
+    process.env.FACEBOOK_CAPI_ACCESS_TOKEN = "TEST_TOKEN";
+    process.env.NEXT_PUBLIC_FACEBOOK_PIXEL_ID = "123456789";
+
+    try {
+      const yesterdaySeconds = Math.floor((Date.now() - 24 * 60 * 60 * 1000) / 1000);
+      const res = await actualCapi.sendCapiEvents([
+        {
+          eventName: "Purchase",
+          eventId: "MOL-2612-00070",
+          eventTime: yesterdaySeconds,
+          actionSource: "website",
+          userData: { ph: "01711223344" },
+          customData: { value: 1250, currency: "BDT", order_id: "MOL-2612-00070" },
+        },
+      ]);
+
+      expect(res.success).toBe(true);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      const [, fetchInit] = fetchSpy.mock.calls[0];
+      const payload = JSON.parse(fetchInit.body);
+      expect(payload.data[0].event_name).toBe("Purchase");
+      expect(payload.data[0].event_time).toBe(yesterdaySeconds);
+    } finally {
+      if (prevToken === undefined) delete process.env.FACEBOOK_CAPI_ACCESS_TOKEN;
+      else process.env.FACEBOOK_CAPI_ACCESS_TOKEN = prevToken;
+      if (prevPixelId === undefined) delete process.env.NEXT_PUBLIC_FACEBOOK_PIXEL_ID;
+      else process.env.NEXT_PUBLIC_FACEBOOK_PIXEL_ID = prevPixelId;
+    }
   });
 });
