@@ -104,6 +104,9 @@ export default function createNextConfig(phase: string): NextConfig {
     experimental: {
         agentUpgrade: "security",
         optimizePackageImports: ["motion"],
+        serverActions: {
+            bodySizeLimit: "6mb",
+        },
     },
     async headers() {
       const cspHeader = resolveCspHeader();

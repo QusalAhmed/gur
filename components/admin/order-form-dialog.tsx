@@ -55,6 +55,15 @@ import {
 import { DistrictCombobox } from "@/components/admin/district-combobox";
 import { SteadfastDeliveryRecordBadge } from "@/components/admin/steadfast-delivery-record-badge";
 import { ProductPickerModal } from "@/components/admin/orders/product-picker-modal";
+import {
+  GeminiOrderExtractDialog,
+  type ApplyExtractedOrderPayload,
+} from "@/components/admin/gemini-order-extract-dialog";
+import {
+  buildOrderItemsFromCartEntries,
+  inferPackageType,
+  type PickerCartEntry,
+} from "@/lib/product-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -500,6 +509,7 @@ export function OrderFormDialog({
   const [isLookingUpZip, setIsLookingUpZip] = React.useState(false);
   const [zipLookupHint, setZipLookupHint] = React.useState<ZipLookupResult | null>(null);
   const [zipLookupError, setZipLookupError] = React.useState<string | null>(null);
+  const [isAiExtractOpen, setIsAiExtractOpen] = React.useState(false);
 
   React.useEffect(() => {
     if (open) {
@@ -508,6 +518,7 @@ export function OrderFormDialog({
       setMatchedInquiry(null);
       setZipLookupHint(null);
       setZipLookupError(null);
+      setIsAiExtractOpen(false);
     }
   }, [open, order]);
 
@@ -1293,6 +1304,300 @@ export function OrderFormDialog({
     }
   };
 
+  // Apply AI-extracted picture order details into the manual order creation form
+  const handleApplyExtractedOrder = async ({
+    extracted,
+    onlyFillEmpty,
+    itemMergeMode,
+  }: ApplyExtractedOrderPayload) => {
+      const fieldsToValidate = new Set<
+        | "customer"
+        | "phone"
+        | "alternative_phone"
+        | "email"
+        | "different_shipping_recipient"
+        | "shipping_recipient_name"
+        | "shipping_phone"
+        | "division"
+        | "district"
+        | "postal_code"
+        | "address_line"
+        | "channel"
+        | "method"
+        | "payment"
+        | "shipping_total"
+        | "discount_total"
+        | "advance_paid"
+        | "courier_name"
+        | "customer_note"
+        | "delivery_note"
+        | "items"
+      >();
+
+      const setTextIfAllowed = (
+        fieldName:
+          | "customer"
+          | "phone"
+          | "alternative_phone"
+          | "email"
+          | "shipping_recipient_name"
+          | "shipping_phone"
+          | "postal_code"
+          | "address_line"
+          | "courier_name"
+          | "customer_note"
+          | "delivery_note",
+        nextVal: string
+      ) => {
+        const clean = nextVal.trim();
+        if (!clean) return;
+        const current = String(form.getFieldValue(fieldName) || "").trim();
+        if (onlyFillEmpty && current) return;
+        form.setFieldValue(fieldName, clean);
+        fieldsToValidate.add(fieldName);
+      };
+
+      setTextIfAllowed("customer", extracted.customerName);
+      setTextIfAllowed("phone", extracted.phone);
+      setTextIfAllowed("alternative_phone", extracted.alternativePhone);
+      setTextIfAllowed("email", extracted.email);
+      setTextIfAllowed("postal_code", extracted.postalCode);
+      setTextIfAllowed("address_line", extracted.addressLine);
+      setTextIfAllowed("courier_name", extracted.courierName);
+      setTextIfAllowed("delivery_note", extracted.deliveryNote);
+
+      const resolvedGeo = resolveGeoLocationForOrderForm(
+        extracted.division,
+        extracted.district,
+        geoDivisions,
+        geoDistricts
+      );
+
+      const currentDiv = String(form.getFieldValue("division") || "").trim();
+      if (resolvedGeo.division && (!onlyFillEmpty || !currentDiv)) {
+        form.setFieldValue("division", resolvedGeo.division);
+        fieldsToValidate.add("division");
+      }
+
+      const currentDist = String(form.getFieldValue("district") || "").trim();
+      if (resolvedGeo.district && (!onlyFillEmpty || !currentDist)) {
+        form.setFieldValue("district", resolvedGeo.district);
+        fieldsToValidate.add("district");
+      }
+
+      if (extracted.differentShippingRecipient) {
+        const curDiff = Boolean(form.getFieldValue("different_shipping_recipient"));
+        if (!onlyFillEmpty || !curDiff) {
+          form.setFieldValue("different_shipping_recipient", true);
+          fieldsToValidate.add("different_shipping_recipient");
+          setTextIfAllowed("shipping_recipient_name", extracted.shippingRecipientName);
+          setTextIfAllowed("shipping_phone", extracted.shippingPhone);
+        }
+      }
+
+      if (extracted.channel) {
+        const curChan = String(form.getFieldValue("channel") || "").trim();
+        if (!onlyFillEmpty || !curChan) {
+          form.setFieldValue("channel", extracted.channel as Order["channel"]);
+          fieldsToValidate.add("channel");
+        }
+      }
+
+      if (extracted.method) {
+        const curMethod = String(form.getFieldValue("method") || "cod").trim();
+        if (!onlyFillEmpty || curMethod === "cod" || !curMethod) {
+          form.setFieldValue("method", extracted.method as Order["method"]);
+          fieldsToValidate.add("method");
+        }
+      }
+
+      if (extracted.shippingTotal !== null) {
+        const curShipping = form.getFieldValue("shipping_total") as unknown;
+        const isShippingBlank =
+          curShipping === "" || curShipping === null || curShipping === undefined;
+        if (!onlyFillEmpty || isShippingBlank) {
+          form.setFieldValue("shipping_total", extracted.shippingTotal);
+          fieldsToValidate.add("shipping_total");
+        }
+      }
+
+      if (extracted.discountTotal !== null) {
+        const curDiscount = Number(form.getFieldValue("discount_total") || 0);
+        if (!onlyFillEmpty || curDiscount === 0) {
+          form.setFieldValue("discount_total", extracted.discountTotal);
+          fieldsToValidate.add("discount_total");
+        }
+      }
+
+      // Build matched catalog OrderItems
+      const existingItems = (form.getFieldValue("items") || []) as OrderItem[];
+      const matchedEntries: PickerCartEntry[] = [];
+
+      extracted.items.forEach((item, idx) => {
+        if (!item.matchedSku && !item.matchedVariantId) return;
+        const prod = availableCatalogProducts.find(
+          (p) =>
+            (item.matchedVariantId && p.variant_id === item.matchedVariantId) ||
+            p.sku.toLowerCase() === item.matchedSku.toLowerCase()
+        );
+        if (!prod) return;
+
+        matchedEntries.push({
+          key: `${prod.sku}::ai::${idx}`,
+          sku: prod.sku,
+          variant_id: prod.variant_id,
+          product_id: prod.product_id,
+          product_name: prod.product_name,
+          product_name_bn: prod.product_name_bn ?? null,
+          variant_name: prod.variant_name,
+          variant_name_bn: prod.variant_name_bn ?? null,
+          category: prod.category,
+          image: prod.image,
+          pack_type: prod.pack_type,
+          package_type: inferPackageType(prod.pack_type, prod.variant_name),
+          catalog_unit_price: prod.unit_price,
+          unit_price: Math.max(0, Number(item.unitPrice) || prod.unit_price),
+          quantity: Math.max(1, Math.round(Number(item.quantity) || 1)),
+          is_combo: prod.is_combo,
+          weight_grams: prod.weight_grams ?? null,
+          weight_kg:
+            typeof prod.weight_grams === "number" && prod.weight_grams > 0
+              ? prod.weight_grams / 1000
+              : null,
+          in_catalog: true,
+        });
+      });
+
+      let nextItems = existingItems;
+      if (matchedEntries.length > 0) {
+        const builtItems = buildOrderItemsFromCartEntries(matchedEntries, "ai-item");
+        if (itemMergeMode === "replace" || existingItems.length === 0) {
+          nextItems = builtItems;
+        } else {
+          const merged = existingItems.map((it) => ({ ...it }));
+          for (const incoming of builtItems) {
+            const matchIdx = merged.findIndex(
+              (ex) =>
+                ex.sku === incoming.sku && ex.unit_price === incoming.unit_price
+            );
+            if (matchIdx !== -1) {
+              const nextQty = merged[matchIdx].quantity + incoming.quantity;
+              merged[matchIdx] = {
+                ...merged[matchIdx],
+                quantity: nextQty,
+                line_total: nextQty * merged[matchIdx].unit_price,
+              };
+            } else {
+              merged.push(incoming);
+            }
+          }
+          nextItems = merged;
+        }
+        form.setFieldValue("items", nextItems);
+        fieldsToValidate.add("items");
+      }
+
+      // Apply advance payment & sync payment status
+      if (extracted.advancePaid !== null && extracted.advancePaid > 0) {
+        const curAdvance = Number(form.getFieldValue("advance_paid") || 0);
+        if (!onlyFillEmpty || curAdvance === 0) {
+          const subtotal = nextItems.reduce((sum, it) => sum + it.line_total, 0);
+          const shipping = Number(form.getFieldValue("shipping_total") || 0) || 0;
+          const discount = Number(form.getFieldValue("discount_total") || 0) || 0;
+          const projectedTotal = Math.max(0, subtotal - discount + shipping);
+
+          form.setFieldValue("advance_paid", extracted.advancePaid);
+          form.setFieldValue("amount_paid", 0);
+          fieldsToValidate.add("advance_paid");
+
+          if (projectedTotal > 0 && extracted.advancePaid >= projectedTotal) {
+            form.setFieldValue("payment", "paid");
+          } else {
+            form.setFieldValue("payment", "partially_paid");
+          }
+          fieldsToValidate.add("payment");
+        }
+      }
+
+      // Notes
+      if (extracted.customerNote.trim()) {
+        const curCustNote = String(form.getFieldValue("customer_note") || "").trim();
+        if (!onlyFillEmpty || !curCustNote) {
+          form.setFieldValue("customer_note", extracted.customerNote.trim());
+          fieldsToValidate.add("customer_note");
+        }
+      }
+
+      const nowIso = new Date().toISOString();
+      const extraNotesToAdd: OrderNote[] = [];
+      if (extracted.packagingNote.trim()) {
+        extraNotesToAdd.push({
+          id: `note-ai-pack-${Date.now()}`,
+          author: "AI Picture Extractor",
+          text: extracted.packagingNote.trim(),
+          type: "packaging",
+          created_at: nowIso,
+        });
+      }
+      if (extracted.staffNote.trim()) {
+        extraNotesToAdd.push({
+          id: `note-ai-staff-${Date.now() + 1}`,
+          author: "AI Picture Extractor",
+          text: extracted.staffNote.trim(),
+          type: "internal",
+          created_at: nowIso,
+        });
+      }
+      if (extraNotesToAdd.length > 0) {
+        setNotesList((prev) => {
+          const filtered = extraNotesToAdd.filter(
+            (n) =>
+              !prev.some(
+                (ex) =>
+                  ex.type === n.type &&
+                  ex.text.trim().toLowerCase() === n.text.trim().toLowerCase()
+              )
+          );
+          return filtered.length > 0 ? [...filtered, ...prev] : prev;
+        });
+      }
+
+      // Reference code & optional auto-link
+      if (extracted.refCode) {
+        const curRef = refCodeInput.trim();
+        if (!onlyFillEmpty || !curRef) {
+          const cleanRef = extractRefToken(extracted.refCode) || extracted.refCode;
+          setRefCodeInput(`#${cleanRef}`);
+          try {
+            const res = await searchInquiryByRefCodeAction(cleanRef);
+            if (res.ok && res.data) {
+              setMatchedInquiry(res.data);
+              setRefCodeInput(`#${res.data.refCode}`);
+            }
+          } catch {
+            // Non-blocking: refCode text is still populated
+          }
+        }
+      }
+
+      setTimeout(() => {
+        for (const fieldName of fieldsToValidate) {
+          try {
+            form.validateField(fieldName, "change");
+          } catch {
+            // Ignore field validation edge cases
+          }
+        }
+      }, 0);
+
+      if (showToast) {
+        showToast(
+          `Applied AI-extracted details${matchedEntries.length > 0 ? ` (${matchedEntries.length} item${matchedEntries.length > 1 ? "s" : ""})` : ""}. Please review before placing the order.`,
+          "success"
+        );
+      }
+  };
+
   // Line item helpers
   const handleUpdateItemQty = (itemId: string, newQty: number) => {
     if (newQty < 1) return;
@@ -1362,37 +1667,19 @@ export function OrderFormDialog({
           mobileClassName="h-[92dvh] max-h-[92dvh] p-0"
         >
           <DialogHeader className="px-4 pt-3 pb-3 sm:px-6 sm:pt-5 sm:pb-3.5 lg:px-8 border-b shrink-0 bg-card text-left">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pr-8 sm:pr-10">
-              <DialogTitle className="flex items-center gap-2 text-base sm:text-xl">
-                {mode === "edit" ? (
-                  <>
-                    <Edit className="h-4 w-4 sm:h-5 sm:w-5 text-amber-600 shrink-0" />
-                    <span className="truncate">Edit Order {order?.id}</span>
-                  </>
-                ) : (
-                  <>
-                    <Plus className="h-4 w-4 sm:h-5 sm:w-5 text-amber-600 shrink-0" />
-                    <span>Create Manual Order</span>
-                  </>
-                )}
-              </DialogTitle>
-              <form.Subscribe selector={(state) => state.values.order_date}>
-                {(currentOrderDate) => {
-                  const displayDate = currentOrderDate
-                    ? new Date(currentOrderDate)
-                    : (order?.date ? new Date(order.date) : new Date());
-                  return (
-                    <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-muted/60 border text-[11px] sm:text-sm text-muted-foreground font-medium w-fit max-w-full">
-                      <Calendar className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-amber-600 shrink-0" />
-                      <span className="text-muted-foreground">{mode === "edit" ? "Order Placed:" : "Order Date:"}</span>
-                      <span className="text-foreground font-semibold truncate">
-                        {formatDateTime(displayDate)}
-                      </span>
-                    </div>
-                  );
-                }}
-              </form.Subscribe>
-            </div>
+            <DialogTitle className="flex items-center gap-2 text-base sm:text-xl pr-8 sm:pr-10">
+              {mode === "edit" ? (
+                <>
+                  <Edit className="h-4 w-4 sm:h-5 sm:w-5 text-amber-600 shrink-0" />
+                  <span className="truncate">Edit Order {order?.id}</span>
+                </>
+              ) : (
+                <>
+                  <Plus className="h-4 w-4 sm:h-5 sm:w-5 text-amber-600 shrink-0" />
+                  <span>Create Manual Order</span>
+                </>
+              )}
+            </DialogTitle>
             <DialogDescription className="text-xs sm:text-sm">
               {mode === "edit"
                 ? "Update customer contact info, shipping destination, payment, status, and purchased product quantities."
@@ -1409,6 +1696,39 @@ export function OrderFormDialog({
             className="flex-1 min-h-0 flex flex-col overflow-hidden"
           >
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-6 lg:px-8 py-4 sm:py-5 space-y-4 sm:space-y-6">
+              {/* Top Action & Date Row (inside scrollable area) */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {mode === "create" && (
+                  <Button
+                    id="btn-fill-order-from-picture-ai"
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setIsAiExtractOpen(true)}
+                    className="h-8 gap-1.5 text-xs border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 cursor-pointer"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                    Fill from Picture (AI)
+                  </Button>
+                )}
+                <form.Subscribe selector={(state) => state.values.order_date}>
+                  {(currentOrderDate) => {
+                    const displayDate = currentOrderDate
+                      ? new Date(currentOrderDate)
+                      : (order?.date ? new Date(order.date) : new Date());
+                    return (
+                      <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-muted/60 border text-[11px] sm:text-sm text-muted-foreground font-medium w-fit max-w-full ml-auto">
+                        <Calendar className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-amber-600 shrink-0" />
+                        <span className="text-muted-foreground">{mode === "edit" ? "Order Placed:" : "Order Date:"}</span>
+                        <span className="text-foreground font-semibold truncate">
+                          {formatDateTime(displayDate)}
+                        </span>
+                      </div>
+                    );
+                  }}
+                </form.Subscribe>
+              </div>
+
               {/* 1. CUSTOMER INFORMATION & DELIVERY ADDRESS (Combined Section) */}
               <div className="p-3.5 sm:p-5 rounded-xl bg-card border shadow-xs space-y-4">
                 <div className="flex items-center justify-between border-b pb-2.5">
@@ -4008,6 +4328,40 @@ export function OrderFormDialog({
           />
         )}
       </form.Subscribe>
+
+      {/* AI PICTURE ORDER EXTRACTOR MODAL (CREATE MODE ONLY) */}
+      {mode === "create" && (
+        <form.Subscribe
+          selector={(state) => ({
+            customer: state.values.customer,
+            phone: state.values.phone,
+            address_line: state.values.address_line,
+            items: state.values.items,
+          })}
+        >
+          {(snapshot) => {
+            const currentItems = Array.isArray(snapshot.items) ? snapshot.items : [];
+            const existingHasData = Boolean(
+              (snapshot.customer || "").trim() ||
+                (snapshot.phone || "").trim() ||
+                (snapshot.address_line || "").trim() ||
+                currentItems.length > 0
+            );
+            return (
+              <GeminiOrderExtractDialog
+                open={isAiExtractOpen}
+                onOpenChange={setIsAiExtractOpen}
+                availableCatalogProducts={availableCatalogProducts}
+                geoDivisions={geoDivisions}
+                geoDistricts={geoDistricts}
+                existingHasData={existingHasData}
+                existingItemCount={currentItems.length}
+                onApply={handleApplyExtractedOrder}
+              />
+            );
+          }}
+        </form.Subscribe>
+      )}
     </>
   );
 }
