@@ -51,7 +51,7 @@ import {
   buildSteadfastPayloadSnapshot,
   type SteadfastConsignmentResult,
 } from "@/lib/steadfast";
-import { enqueueAndDispatch } from "@/lib/outbox";
+import { dispatchOrderStatusOutbox } from "@/lib/order-status-outbox";
 import { toZonedTime } from "date-fns-tz";
 import { subDays, startOfDay, endOfDay, format } from "date-fns";
 import { DHAKA_TIMEZONE } from "@/lib/admin-format";
@@ -1183,6 +1183,7 @@ export async function getPublicOrderAction(
     printed_courier_snapshot: undefined,
     courier_payload_snapshot: undefined,
     public_token: undefined,
+    review_token: undefined,
   };
 }
 
@@ -1965,32 +1966,25 @@ async function updateOrderStatusWithSession(
         resolvedOrder.courier_tracking_url ||
         updatePayload.courier_tracking_url;
 
-      enqueueAndDispatch({
-        eventName: "order.status_updated",
-        aggregateType: "order",
-        aggregateId: finalOrderUuid || resolvedOrder.order_number || orderId,
-        idempotencyKey: `order.status:${finalOrderUuid || resolvedOrder.order_number || orderId}:${newStatus}`,
-        payload: {
-          orderId: finalOrderUuid || resolvedOrder.order_number || orderId,
-          orderNumber: resolvedOrder.order_number || orderId,
-          newStatus: (newStatus === "partially_delivered"
-            ? "delivered"
-            : newStatus) as any,
-          previousStatus: resolvedOrder.status,
-          customerPhone:
-            resolvedOrder.phone ||
-            resolvedOrder.shipping_phone ||
-            resolvedOrder.address?.phone ||
-            "",
-          customerName:
-            resolvedOrder.customer || resolvedOrder.address?.recipient_name,
-          grandTotal: resolvedOrder.grand_total,
-          courierName:
-            courierName || resolvedOrder.courier_name || undefined,
-          trackingCode,
-          trackingUrl,
-          triggerMetaCapi: true,
-        },
+      dispatchOrderStatusOutbox({
+        orderId: finalOrderUuid || resolvedOrder.order_number || orderId,
+        orderNumber: resolvedOrder.order_number || orderId,
+        newStatus: newStatus as any,
+        previousStatus: resolvedOrder.status,
+        customerPhone:
+          resolvedOrder.phone ||
+          resolvedOrder.shipping_phone ||
+          resolvedOrder.address?.phone ||
+          "",
+        customerName:
+          resolvedOrder.customer || resolvedOrder.address?.recipient_name,
+        grandTotal: resolvedOrder.grand_total,
+        courierName:
+          courierName || resolvedOrder.courier_name || undefined,
+        trackingCode,
+        trackingUrl,
+        triggerMetaCapi: true,
+        idempotencyStatusKey: newStatus,
       }).catch((outboxErr) => {
         console.warn(
           "[updateOrderStatusAction] Background Outbox enqueue error:",
@@ -2569,6 +2563,34 @@ export async function createAdminOrderAction(savedOrder: Order): Promise<Order> 
     ].includes(createdOrder.status)
   ) {
     triggerCapiPurchaseInternal(createdOrder.id).catch(() => {});
+  }
+
+  if (isDelivered && createdOrder.uuid) {
+    dispatchOrderStatusOutbox({
+      orderId: createdOrder.uuid,
+      orderNumber: createdOrder.order_number || createdOrder.id,
+      newStatus:
+        createdOrder.status === "partially_delivered"
+          ? "partially_delivered"
+          : "delivered",
+      previousStatus: "pending",
+      customerPhone:
+        createdOrder.shipping_phone ||
+        createdOrder.phone ||
+        createdOrder.address?.phone ||
+        "",
+      customerName:
+        createdOrder.customer || createdOrder.address?.recipient_name,
+      grandTotal: createdOrder.grand_total,
+      courierName: createdOrder.courier_name || undefined,
+      triggerMetaCapi: false,
+      idempotencyStatusKey: createdOrder.status,
+    }).catch((outboxErr) => {
+      console.warn(
+        "[createAdminOrderAction] Background Outbox enqueue error:",
+        outboxErr
+      );
+    });
   }
 
   return createdOrder;

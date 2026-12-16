@@ -3,6 +3,7 @@
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { assertStaffRole } from "@/lib/admin-guard";
 import { isValidUuid } from "@/lib/security";
+import { dispatchDeliveredOutboxForOrderId } from "@/lib/order-status-outbox";
 
 export interface ShipmentItem {
   id: string;
@@ -160,12 +161,30 @@ export async function updateShipmentStatusAction(payload: {
       updateData.shipped_at = new Date().toISOString();
     }
 
+    let previousOrderStatus: string | undefined;
+    let orderUuid: string | undefined;
+    if (payload.status === "delivered") {
+      const { data: shipRow } = await supabaseAdmin
+        .from("shipments")
+        .select("order_id, orders:order_id(status)")
+        .eq("id", payload.id)
+        .maybeSingle();
+      orderUuid = shipRow?.order_id;
+      const ordRel = Array.isArray(shipRow?.orders) ? shipRow.orders[0] : shipRow?.orders;
+      previousOrderStatus = (ordRel as any)?.status;
+    }
+
     const { error } = await supabaseAdmin
       .from("shipments")
       .update(updateData)
       .eq("id", payload.id);
 
     if (error) return { success: false, error: error.message };
+
+    if (payload.status === "delivered" && orderUuid) {
+      await dispatchDeliveredOutboxForOrderId(orderUuid, previousOrderStatus);
+    }
+
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err.message || "Failed to update shipment status" };
@@ -194,12 +213,38 @@ export async function bulkUpdateShipmentStatusAction(payload: {
       updateData.shipped_at = new Date().toISOString();
     }
 
+    const prevOrderStatuses = new Map<string, string | undefined>();
+    if (payload.status === "delivered") {
+      const { data: shipRows } = await supabaseAdmin
+        .from("shipments")
+        .select("order_id, orders:order_id(status)")
+        .in("id", validIds);
+      for (const row of shipRows || []) {
+        if (row?.order_id) {
+          const ordRel = Array.isArray(row.orders) ? row.orders[0] : row.orders;
+          prevOrderStatuses.set(
+            row.order_id,
+            (ordRel as { status?: string } | null)?.status
+          );
+        }
+      }
+    }
+
     const { error } = await supabaseAdmin
       .from("shipments")
       .update(updateData)
       .in("id", validIds);
 
     if (error) return { success: false, error: error.message };
+
+    if (payload.status === "delivered" && prevOrderStatuses.size > 0) {
+      await Promise.allSettled(
+        Array.from(prevOrderStatuses.entries()).map(([ordId, prevStatus]) =>
+          dispatchDeliveredOutboxForOrderId(ordId, prevStatus)
+        )
+      );
+    }
+
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err.message || "Failed to update shipments" };

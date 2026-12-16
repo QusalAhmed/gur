@@ -4,6 +4,7 @@ import { formatDateTime } from "@/lib/utils";
 import { isValidUuid } from "@/lib/security";
 import { parseDatabaseError, DatabaseOperationError } from "@/lib/supabase/error-handler";
 import { triggerCapiPurchaseInternal } from "@/lib/capi-service";
+import { dispatchOrderStatusOutbox } from "@/lib/order-status-outbox";
 import { mergeOrderAttribution } from "@/lib/order-attribution";
 import { sanitizeCourierName } from "@/lib/validations/order";
 import {
@@ -386,7 +387,7 @@ export async function persistOrderUpdateInternal(
 
   const { data: prevDispatchState } = await client
     .from("orders")
-    .select("id, is_paused, sending_date, is_urgent")
+    .select("id, status, is_paused, sending_date, is_urgent")
     .eq("order_number", orderId)
     .maybeSingle();
 
@@ -727,6 +728,40 @@ export async function persistOrderUpdateInternal(
 
   if (["confirmed", "processing", "shipped", "delivered", "partially_delivered"].includes(dbStatus)) {
     triggerCapiPurchaseInternal(orderId).catch(() => {});
+  }
+
+  if (
+    orderUuid &&
+    dbStatus === "delivered" &&
+    prevDispatchState?.status !== "delivered"
+  ) {
+    dispatchOrderStatusOutbox({
+      orderId: orderUuid,
+      orderNumber: orderId,
+      newStatus:
+        updatedOrder.status === "partially_delivered"
+          ? "partially_delivered"
+          : "delivered",
+      previousStatus: prevDispatchState?.status,
+      customerPhone:
+        normalizedShippingPhone ||
+        normalizedPhone ||
+        updatedOrder.phone ||
+        "",
+      customerName:
+        updatedOrder.customer || updatedOrder.address?.recipient_name,
+      grandTotal,
+      courierName: updatedOrder.courier_name || undefined,
+      trackingCode: updatedOrder.courier_tracking_code,
+      trackingUrl: updatedOrder.courier_tracking_url,
+      triggerMetaCapi: false,
+      idempotencyStatusKey:
+        updatedOrder.status === "partially_delivered"
+          ? "partially_delivered"
+          : "delivered",
+    }).catch((outboxErr) => {
+      console.warn("[OrderService] Background Outbox enqueue error:", outboxErr);
+    });
   }
 
   return resultOrder;

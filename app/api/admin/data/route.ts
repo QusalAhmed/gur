@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse, connection } from "next/server";
+import { revalidatePath, revalidateTag } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { formatDate, formatDateTime } from "@/lib/utils";
@@ -607,20 +608,23 @@ export async function GET(req: NextRequest) {
       case "reviews": {
         const { data: reviews } = await supabaseAdmin
           .from("product_reviews")
-          .select("*, products(name)")
+          .select("*, products(name), orders(order_number)")
           .order("created_at", { ascending: false });
 
-        const items = (reviews || []).map((r) => ({
-          id: r.id,
-          product: r.products?.name || "Molasses Product",
-          customer: r.reviewer_name || "Verified Customer",
-          rating: r.rating,
-          title: r.title || "Customer Review",
-          body: r.body || "",
-          isVerified: r.is_verified_purchase,
-          status: r.status,
-          date: formatDateTime(r.created_at),
-        }));
+        const items = (reviews || []).map((r: any) => {
+          const orderNum = r.orders?.order_number || null;
+          return {
+            id: r.id,
+            product: r.products?.name || (orderNum ? `Order #${orderNum}` : "Order Review"),
+            customer: r.reviewer_name || "Verified Customer",
+            rating: r.rating,
+            title: r.title || (orderNum ? "Verified Order Review" : "Customer Review"),
+            body: r.body || "",
+            isVerified: r.is_verified_purchase,
+            status: r.status,
+            date: formatDateTime(r.created_at),
+          };
+        });
 
         return NextResponse.json({ success: true, data: items });
       }
@@ -1204,6 +1208,8 @@ export async function PATCH(req: NextRequest) {
           .eq("id", id)
           .select();
         if (error) throw error;
+        revalidateTag("approved-reviews", "max");
+        revalidatePath("/");
         return NextResponse.json({ success: true, data });
       }
 
@@ -1308,6 +1314,8 @@ export async function DELETE(req: NextRequest) {
       case "reviews": {
         const { error } = await supabaseAdmin.from("product_reviews").delete().eq("id", id);
         if (error) throw error;
+        revalidateTag("approved-reviews", "max");
+        revalidatePath("/");
         return NextResponse.json({ success: true });
       }
 

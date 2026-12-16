@@ -530,6 +530,7 @@ export function formatDbOrderRecord(data: any): Order {
           ],
     isFromDb: true,
     public_token: data.public_token,
+    review_token: data.review_token || undefined,
     attribution: data.attribution || null,
     ...(Array.isArray(data.other_orders) ? { other_orders: data.other_orders } : {}),
   };

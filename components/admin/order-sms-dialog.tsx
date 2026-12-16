@@ -162,7 +162,7 @@ export function OrderSmsDialog({
     } else if (selectedEvent === "delivered") {
       rawTemplate =
         rawTemplate ||
-        "প্রিয় {customer_name}, আপনার অর্ডার #{order_number} সফলভাবে ডেলিভারি সম্পন্ন হয়েছে। {store_name}-এর সাথে থাকার জন্য ধন্যবাদ!";
+        "প্রিয় {customer_name}, অর্ডার #{order_number} ডেলিভারি হয়েছে। আপনার মতামত দিন: {review_url} - {store_name}";
     }
 
     const origin = typeof window !== "undefined" ? window.location.origin : "";
@@ -170,6 +170,10 @@ export function OrderSmsDialog({
     const trackingUrl =
       (order.attribution as any)?.short_tracking_url ||
       (targetId ? (origin ? `${origin}/track/${encodeURIComponent(targetId)}` : `/track/${encodeURIComponent(targetId)}`) : "");
+    const reviewToken = order.review_token || "";
+    const reviewUrl =
+      (order.attribution as any)?.short_review_url ||
+      (reviewToken ? (origin ? `${origin}/review/${encodeURIComponent(reviewToken)}` : `/review/${encodeURIComponent(reviewToken)}`) : "");
 
     const rendered = renderSmsTemplate(rawTemplate, {
       customer_name: order.customer || order.address?.recipient_name || "সম্মানিত গ্রাহক",
@@ -179,6 +183,8 @@ export function OrderSmsDialog({
       courier_name: order.courier_name || "Steadfast Courier",
       tracking_code: order.order_number || order.id,
       tracking_url: trackingUrl,
+      review_url: reviewUrl,
+      review_link: reviewUrl,
       support_phone: supportPhone || "01843557389",
       store_name: storeName || "Gramayon",
     });

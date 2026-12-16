@@ -5,6 +5,8 @@ import {
   getStorefrontProductsAction,
   type StorefrontDataResult,
 } from "@/actions/storefront-products";
+import { getCachedApprovedReviews } from "@/lib/storefront-cache";
+import type { PublicApprovedReviewsResult } from "@/lib/storefront-reviews";
 import { STOREFRONT_PRODUCTS_QUERY_KEY } from "@/lib/storefront-query";
 import { StorefrontProductsClient } from "./storefront-products-client";
 import { ProductShowcase } from "./product-showcase";
@@ -45,10 +47,16 @@ export async function Product({
   autoScrollToProduct,
 }: ProductProps = {}) {
   let storefrontData: StorefrontDataResult | undefined = undefined;
+  let approvedReviews: PublicApprovedReviewsResult | undefined = undefined;
 
-  // Fetch storefront products directly and dehydrate with cached timestamp for SSR
+  // Fetch storefront products and approved customer reviews concurrently
   try {
-    storefrontData = await getStorefrontProductsAction();
+    const [productsRes, reviewsRes] = await Promise.all([
+      getStorefrontProductsAction(),
+      getCachedApprovedReviews().catch(() => undefined),
+    ]);
+    storefrontData = productsRes;
+    approvedReviews = reviewsRes;
   } catch (err) {
     console.error("Failed to fetch storefront products on SSR:", err);
   }
@@ -70,6 +78,7 @@ export async function Product({
         initialVariantId={initialVariantId}
         autoScrollToProduct={autoScrollToProduct}
         initialData={storefrontData}
+        approvedReviews={approvedReviews}
       />
     </HydrationBoundary>
   );

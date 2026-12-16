@@ -157,7 +157,7 @@ export default function ReviewsPage() {
     },
     {
       accessorKey: "product",
-      header: ({ column }) => <DataTableColumnHeader column={column} title="Product" />,
+      header: ({ column }) => <DataTableColumnHeader column={column} title="Product / Order" />,
       cell: ({ row }) => (
         <div className="max-w-[200px]">
           <span className="font-semibold text-xs text-foreground line-clamp-1">{row.getValue("product")}</span>

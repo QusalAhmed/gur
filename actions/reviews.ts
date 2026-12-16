@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath, revalidateTag } from "next/cache";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { assertStaffRole } from "@/lib/admin-guard";
 import { mapDatabaseError } from "@/lib/admin-errors";
@@ -8,7 +8,9 @@ import { isValidUuid } from "@/lib/security";
 
 export interface ReviewItem {
   id: string;
-  productId: string;
+  productId: string | null;
+  orderId?: string | null;
+  orderNumber?: string | null;
   product: string;
   customer: string;
   rating: number;
@@ -45,6 +47,7 @@ export async function getAdminReviewsAction(): Promise<{
         `
         id,
         product_id,
+        order_id,
         reviewer_name,
         rating,
         title,
@@ -54,6 +57,9 @@ export async function getAdminReviewsAction(): Promise<{
         created_at,
         products:product_id (
           name
+        ),
+        orders:order_id (
+          order_number
         )
       `
       )
@@ -63,15 +69,23 @@ export async function getAdminReviewsAction(): Promise<{
 
     const reviews: ReviewItem[] = (rawReviews || []).map((r: any) => {
       const prod = Array.isArray(r.products) ? r.products[0] : r.products;
-      const productName = prod?.name || "Pure Molasses";
+      const ord = Array.isArray(r.orders) ? r.orders[0] : r.orders;
+      const orderNumber = ord?.order_number ? String(ord.order_number) : null;
+      const productName = prod?.name
+        ? String(prod.name)
+        : orderNumber
+        ? `Order #${orderNumber}`
+        : "Order Review";
 
       return {
         id: r.id,
-        productId: r.product_id,
+        productId: r.product_id || null,
+        orderId: r.order_id || null,
+        orderNumber,
         product: productName,
         customer: r.reviewer_name || "Verified Customer",
         rating: Number(r.rating || 5),
-        title: r.title || "Customer Review",
+        title: r.title || (orderNumber ? "Verified Order Review" : "Customer Review"),
         body: r.body || "",
         isVerified: Boolean(r.is_verified_purchase),
         status: (r.status as any) || "pending",
@@ -149,6 +163,8 @@ export async function updateReviewStatusAction(payload: {
       return { success: false, error: friendly.message };
     }
 
+    revalidateTag("approved-reviews", "max");
+    revalidatePath("/");
     revalidatePath("/admin/reviews");
     return { success: true };
   } catch (err: any) {
@@ -171,6 +187,8 @@ export async function deleteReviewAction(id: string): Promise<{ success: boolean
       return { success: false, error: friendly.message };
     }
 
+    revalidateTag("approved-reviews", "max");
+    revalidatePath("/");
     revalidatePath("/admin/reviews");
     return { success: true };
   } catch (err: any) {

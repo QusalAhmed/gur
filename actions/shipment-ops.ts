@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { assertStaffRole } from "@/lib/admin-guard";
 import { mapDatabaseError } from "@/lib/admin-errors";
 import { isValidUuid } from "@/lib/security";
+import { dispatchDeliveredOutboxForOrderId } from "@/lib/order-status-outbox";
 
 export interface CreateShipmentLine {
   orderItemId: string;
@@ -130,6 +131,17 @@ export async function updateShipmentStatusAction(
     }
     const supabase = getSupabaseAdmin();
 
+    let previousOrderStatus: string | undefined;
+    if (newStatus === "delivered") {
+      const { data: shipRow } = await supabase
+        .from("shipments")
+        .select("order_id, orders:order_id(status)")
+        .eq("id", shipmentId)
+        .maybeSingle();
+      const ordRel = Array.isArray(shipRow?.orders) ? shipRow.orders[0] : shipRow?.orders;
+      previousOrderStatus = (ordRel as any)?.status;
+    }
+
     const { data, error } = await supabase
       .from("shipments")
       .update({
@@ -143,6 +155,10 @@ export async function updateShipmentStatusAction(
     if (error) {
       const friendly = mapDatabaseError(error);
       return { ok: false, code: friendly.code, message: friendly.message };
+    }
+
+    if (newStatus === "delivered" && data?.order_id) {
+      await dispatchDeliveredOutboxForOrderId(data.order_id, previousOrderStatus);
     }
 
     if (data?.order_id) {

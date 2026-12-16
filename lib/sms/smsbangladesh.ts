@@ -66,6 +66,7 @@ export interface DispatchOrderStatusSmsParams {
   courierName?: string;
   trackingCode?: string;
   trackingUrl?: string;
+  reviewUrl?: string;
   force?: boolean;
   customMessage?: string;
 }
@@ -75,11 +76,16 @@ export const DEFAULT_TEMPLATES = {
   confirmed: "প্রিয় {customer_name}, আপনার অর্ডার #{order_number} কনফার্ম করা হয়েছে। মোট বিল: ৳{amount}। বিস্তারিত দেখুন: {order_link}",
   shipped: "প্রিয় {customer_name}, আপনার অর্ডার #{order_number} {courier_name} কুরিয়ারের মাধ্যমে পাঠানো হয়েছে। পার্সেল ট্র্যাক করুন: {tracking_url}",
   shipped_no_tracking: "প্রিয় {customer_name}, আপনার অর্ডার #{order_number} {courier_name} কুরিয়ারের মাধ্যমে পাঠানো হয়েছে। প্রয়োজনে কল করুন: {support_phone}",
-  delivered: "প্রিয় {customer_name}, আপনার অর্ডার #{order_number} সফলভাবে ডেলিভারি সম্পন্ন হয়েছে। {store_name}-এর সাথে থাকার জন্য ধন্যবাদ!",
+  delivered: "প্রিয় {customer_name}, অর্ডার #{order_number} ডেলিভারি হয়েছে। আপনার মতামত দিন: {review_url} - {store_name}",
 };
 
 export const LEGACY_SHIPPED_TEMPLATE =
   "প্রিয় {customer_name}, আপনার অর্ডার #{order_number} {courier_name} কুরিয়ারের মাধ্যমে পাঠানো হয়েছে। ট্র্যাকিং কোড: {tracking_code}। পার্সেল ট্র্যাক করুন: {tracking_url}";
+
+export const LEGACY_DELIVERED_TEMPLATES = new Set([
+  "প্রিয় {customer_name}, আপনার অর্ডার #{order_number} সফলভাবে ডেলিভারি সম্পন্ন হয়েছে। খেজুরের খাঁটি গুড়-এর সাথে থাকার জন্য ধন্যবাদ!",
+  "প্রিয় {customer_name}, আপনার অর্ডার #{order_number} সফলভাবে ডেলিভারি সম্পন্ন হয়েছে। {store_name}-এর সাথে থাকার জন্য ধন্যবাদ!",
+]);
 
 /**
  * Normalizes any Bangladeshi phone number input into standard MSISDN (8801XXXXXXXXX).
@@ -219,7 +225,11 @@ export async function getSmsConfig(): Promise<SmsBangladeshConfig> {
       }
       if (dict.has("notifications.sms_template_delivered")) {
         const t = String(dict.get("notifications.sms_template_delivered") || "").replace(/^"|"$/g, "").trim();
-        if (t) templateDelivered = t;
+        if (t && !LEGACY_DELIVERED_TEMPLATES.has(t)) {
+          templateDelivered = t;
+        } else {
+          templateDelivered = DEFAULT_TEMPLATES.delivered;
+        }
       }
     }
   } catch (err) {
@@ -425,6 +435,45 @@ export async function checkSmsBangladeshBalance(): Promise<SmsBalanceResult> {
 }
 
 /**
+ * Resolves and shortens the unique `/review/[review_token]` link for an order,
+ * reusing any cached `attribution.short_review_url` to avoid redundant API calls.
+ */
+export async function resolveOrderReviewUrl(params: {
+  reviewToken?: string | null;
+  cachedShortUrl?: unknown;
+  explicitReviewUrl?: string;
+  baseUrl?: string;
+}): Promise<{ reviewUrl: string; newlyShortened: boolean }> {
+  const explicit = (params.explicitReviewUrl || "").trim();
+  if (explicit) {
+    return { reviewUrl: explicit, newlyShortened: false };
+  }
+
+  if (
+    typeof params.cachedShortUrl === "string" &&
+    params.cachedShortUrl.startsWith("http")
+  ) {
+    return { reviewUrl: params.cachedShortUrl, newlyShortened: false };
+  }
+
+  const token = typeof params.reviewToken === "string" ? params.reviewToken.trim() : "";
+  if (!token) {
+    return { reviewUrl: "", newlyShortened: false };
+  }
+
+  const baseUrl =
+    params.baseUrl ||
+    normalizeSiteUrl(process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL);
+  const rawReviewUrl = `${baseUrl}/review/${encodeURIComponent(token)}`;
+  const shortened = await shortenTrackingUrl(rawReviewUrl);
+
+  return {
+    reviewUrl: shortened,
+    newlyShortened: Boolean(shortened),
+  };
+}
+
+/**
  * Automated Order Status SMS Dispatcher with Deduplication, Logging, and Timeline Recording.
  */
 export async function dispatchOrderStatusSms(
@@ -440,6 +489,7 @@ export async function dispatchOrderStatusSms(
     courierName,
     trackingCode,
     trackingUrl,
+    reviewUrl,
     force = false,
   } = params;
 
@@ -472,7 +522,7 @@ export async function dispatchOrderStatusSms(
     const cleanOrderNumber = sanitizePostgrestFilterTerm(orderNumber || orderId);
     let query = supabaseAdmin
       .from("orders")
-      .select("id, order_number, public_token, attribution, courier_tracking_code, courier_consignment_id, shipping_method_name, customer_phone, grand_total");
+      .select("id, order_number, public_token, review_token, attribution, courier_tracking_code, courier_consignment_id, shipping_method_name, customer_phone, grand_total");
 
     if (isValidUuid(cleanOrderId) && cleanOrderNumber) {
       query = query.or(`id.eq.${cleanOrderId},order_number.eq.${cleanOrderNumber}`);
@@ -542,6 +592,19 @@ export async function dispatchOrderStatusSms(
     }
   }
 
+  let finalReviewUrl = "";
+  let newlyShortenedReviewUrl = false;
+  if (status === "delivered" || (reviewUrl && reviewUrl.trim())) {
+    const resolvedReview = await resolveOrderReviewUrl({
+      reviewToken: orderRow?.review_token,
+      cachedShortUrl: orderRow?.attribution?.short_review_url,
+      explicitReviewUrl: reviewUrl,
+      baseUrl,
+    });
+    finalReviewUrl = resolvedReview.reviewUrl;
+    newlyShortenedReviewUrl = resolvedReview.newlyShortened;
+  }
+
   // Select template based on status & tracking presence
   let templateToUse = params.customMessage && params.customMessage.trim()
     ? params.customMessage.trim()
@@ -594,6 +657,8 @@ export async function dispatchOrderStatusSms(
     courier_name: courierName || orderRow?.shipping_method_name || "Steadfast Courier",
     tracking_code: orderNumber || orderRow?.order_number || "N/A", // Website tracking code
     tracking_url: finalTrackingUrl || "",
+    review_url: finalReviewUrl || "",
+    review_link: finalReviewUrl || "",
     support_phone: resolvedSupportPhone,
     store_name: resolvedStoreName,
   });
@@ -656,10 +721,17 @@ export async function dispatchOrderStatusSms(
         if (finalTrackingUrl) {
           topLevelPatch.short_tracking_url = finalTrackingUrl;
         }
+        if (finalReviewUrl && (newlyShortenedReviewUrl || !orderRow?.attribution?.short_review_url)) {
+          topLevelPatch.short_review_url = finalReviewUrl;
+        }
 
         const smsSentPatch = sendResult.success ? { [status]: nowIso } : undefined;
 
-        if (sendResult.success || (finalTrackingUrl && !orderRow?.attribution?.short_tracking_url)) {
+        if (
+          sendResult.success ||
+          (finalTrackingUrl && !orderRow?.attribution?.short_tracking_url) ||
+          (finalReviewUrl && !orderRow?.attribution?.short_review_url)
+        ) {
           const mergeRes = await mergeOrderAttribution({
             orderId: finalOrderUuid,
             topLevel: topLevelPatch,

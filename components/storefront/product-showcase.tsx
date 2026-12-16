@@ -57,6 +57,8 @@ function CheckoutSectionSkeleton({
 }
 
 // Code-split heavy interactive sections & modals to reduce initial mobile bundle size
+import type { PublicApprovedReviewsResult } from "@/lib/storefront-reviews";
+
 const CheckoutSection = dynamic(
   () => import("./checkout-section").then((mod) => mod.CheckoutSection),
   { ssr: false, loading: () => <CheckoutSectionSkeleton /> }
@@ -64,6 +66,11 @@ const CheckoutSection = dynamic(
 
 const ContactSection = dynamic(
   () => import("./contact-section").then((mod) => mod.ContactSection),
+  { ssr: false }
+);
+
+const ReviewsSection = dynamic(
+  () => import("./reviews-section").then((mod) => mod.ReviewsSection),
   { ssr: false }
 );
 
@@ -87,6 +94,7 @@ interface ProductShowcaseProps {
   initialVariantId?: string;
   autoScrollToProduct?: boolean;
   deliveryConfig?: DeliveryChargeConfig;
+  approvedReviews?: PublicApprovedReviewsResult;
 }
 
 export function ProductShowcase({
@@ -102,6 +110,7 @@ export function ProductShowcase({
   initialVariantId,
   autoScrollToProduct = false,
   deliveryConfig,
+  approvedReviews,
 }: ProductShowcaseProps) {
   const dispatch = useAppDispatch();
   const cartTotalQuantity = useAppSelector(selectCartTotalQuantity);
@@ -818,6 +827,9 @@ export function ProductShowcase({
             onScrollToProducts={() => scrollToSection(productsStartIndex)}
             deliveryConfig={deliveryConfig}
           >
+            {/* Approved Customer Reviews (shown when approved reviews exist) */}
+            <ReviewsSection lang={lang} reviewsData={approvedReviews} />
+
             {/* Contact & Customer Support Form (placed below order form under the same scrolling section) */}
             <ContactSection
               lang={lang}

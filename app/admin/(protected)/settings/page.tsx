@@ -128,7 +128,7 @@ export default function SettingsPage() {
     "প্রিয় {customer_name}, আপনার অর্ডার #{order_number} {courier_name} কুরিয়ারের মাধ্যমে পাঠানো হয়েছে। পার্সেল ট্র্যাক করুন: {tracking_url}"
   );
   const [smsTemplateDelivered, setSmsTemplateDelivered] = React.useState(
-    "প্রিয় {customer_name}, আপনার অর্ডার #{order_number} সফলভাবে ডেলিভারি সম্পন্ন হয়েছে। খেজুরের খাঁটি গুড়-এর সাথে থাকার জন্য ধন্যবাদ!"
+    "প্রিয় {customer_name}, অর্ডার #{order_number} ডেলিভারি হয়েছে। আপনার মতামত দিন: {review_url} - {store_name}"
   );
   const [checkingBalance, setCheckingBalance] = React.useState(false);
   const [smsBalance, setSmsBalance] = React.useState<number | null>(null);
@@ -317,7 +317,17 @@ export default function SettingsPage() {
           setSmsTemplateShipped(String(data["notifications.sms_template_shipped"]).replace(/^"|"$/g, ""));
         }
         if (data["notifications.sms_template_delivered"] !== undefined) {
-          setSmsTemplateDelivered(String(data["notifications.sms_template_delivered"]).replace(/^"|"$/g, ""));
+          const rawDelivered = String(data["notifications.sms_template_delivered"]).replace(/^"|"$/g, "");
+          const isLegacyDelivered =
+            rawDelivered ===
+              "প্রিয় {customer_name}, আপনার অর্ডার #{order_number} সফলভাবে ডেলিভারি সম্পন্ন হয়েছে। খেজুরের খাঁটি গুড়-এর সাথে থাকার জন্য ধন্যবাদ!" ||
+            rawDelivered ===
+              "প্রিয় {customer_name}, আপনার অর্ডার #{order_number} সফলভাবে ডেলিভারি সম্পন্ন হয়েছে। {store_name}-এর সাথে থাকার জন্য ধন্যবাদ!";
+          setSmsTemplateDelivered(
+            isLegacyDelivered
+              ? "প্রিয় {customer_name}, অর্ডার #{order_number} ডেলিভারি হয়েছে। আপনার মতামত দিন: {review_url} - {store_name}"
+              : rawDelivered
+          );
         }
         if (data["store.whatsapp"] !== undefined) {
           setWhatsapp(String(data["store.whatsapp"]));
@@ -1682,6 +1692,7 @@ export default function SettingsPage() {
                       "{courier_name}",
                       "{tracking_code}",
                       "{tracking_url}",
+                      "{review_url}",
                       "{support_phone}",
                       "{store_name}",
                     ].map((pill) => (
@@ -1824,7 +1835,7 @@ export default function SettingsPage() {
                     onChange={(e) => setSmsTemplateDelivered(e.target.value)}
                     rows={2}
                     className="text-xs font-sans leading-relaxed"
-                    placeholder="প্রিয় {customer_name}, আপনার অর্ডার #{order_number} সফলভাবে ডেলিভারি সম্পন্ন হয়েছে..."
+                    placeholder="প্রিয় {customer_name}, অর্ডার #{order_number} ডেলিভারি হয়েছে। আপনার মতামত দিন: {review_url} - {store_name}"
                   />
                 </div>
               </CardContent>

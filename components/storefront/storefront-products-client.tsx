@@ -4,6 +4,7 @@ import React, { useMemo } from "react";
 import { useSearchParams } from "next/navigation";
 import { useStorefrontProducts } from "@/hooks/use-storefront-products";
 import type { StorefrontDataResult } from "@/actions/storefront-products";
+import type { PublicApprovedReviewsResult } from "@/lib/storefront-reviews";
 import { ProductShowcase } from "./product-showcase";
 import { ProductPixelTracker } from "./product-pixel-tracker";
 
@@ -12,6 +13,7 @@ interface StorefrontProductsClientProps {
   initialVariantId?: string;
   autoScrollToProduct?: boolean;
   initialData?: StorefrontDataResult;
+  approvedReviews?: PublicApprovedReviewsResult;
 }
 
 export function StorefrontProductsClient({
@@ -19,6 +21,7 @@ export function StorefrontProductsClient({
   initialVariantId,
   autoScrollToProduct = false,
   initialData,
+  approvedReviews,
 }: StorefrontProductsClientProps) {
   const searchParams = useSearchParams();
   const urlProduct =
@@ -84,6 +87,7 @@ export function StorefrontProductsClient({
         initialVariantId={effectiveVariantId}
         autoScrollToProduct={effectiveAutoScroll}
         deliveryConfig={data?.deliveryConfig}
+        approvedReviews={approvedReviews}
       />
     </>
   );

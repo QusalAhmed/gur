@@ -4,6 +4,10 @@ import {
   fetchPublicSiteSettings,
   type PublicLiveStockStatsResult,
 } from "@/lib/storefront-public-data";
+import {
+  fetchPublicApprovedReviews,
+  type PublicApprovedReviewsResult,
+} from "@/lib/storefront-reviews";
 
 /**
  * Cached loader for public storefront site settings (`site_settings` where `is_public = true`).
@@ -35,4 +39,20 @@ export async function getCachedPublicLiveStockStats(): Promise<PublicLiveStockSt
   });
 
   return await fetchPublicLiveStockStats({ throwOnError: true });
+}
+
+/**
+ * Cached loader for approved public customer reviews shown on the storefront.
+ * Revalidated immediately via `revalidateTag("approved-reviews", "max")` on moderation.
+ */
+export async function getCachedApprovedReviews(): Promise<PublicApprovedReviewsResult> {
+  "use cache";
+  cacheTag("approved-reviews");
+  cacheLife({
+    stale: 300,
+    revalidate: 300,
+    expire: 3600,
+  });
+
+  return await fetchPublicApprovedReviews({ limit: 12, throwOnError: true });
 }

@@ -1356,6 +1356,7 @@ export type Database = {
           printed_courier_snapshot: Json | null
           public_token: string
           quote_request_id: string | null
+          review_token: string
           sending_date: string | null
           shipped_at: string | null
           shipping_address: Json
@@ -1415,6 +1416,7 @@ export type Database = {
           printed_courier_snapshot?: Json | null
           public_token?: string
           quote_request_id?: string | null
+          review_token?: string
           sending_date?: string | null
           shipped_at?: string | null
           shipping_address: Json
@@ -1474,6 +1476,7 @@ export type Database = {
           printed_courier_snapshot?: Json | null
           public_token?: string
           quote_request_id?: string | null
+          review_token?: string
           sending_date?: string | null
           shipped_at?: string | null
           shipping_address?: Json
@@ -1857,39 +1860,42 @@ export type Database = {
           created_at: string
           id: string
           is_verified_purchase: boolean
-          product_id: string
+          order_id: string | null
+          product_id: string | null
           rating: number
           reviewer_name: string
           status: Database["public"]["Enums"]["review_status"]
           title: string | null
           updated_at: string
-          user_id: string
+          user_id: string | null
         }
         Insert: {
           body?: string | null
           created_at?: string
           id?: string
           is_verified_purchase?: boolean
-          product_id: string
+          order_id?: string | null
+          product_id?: string | null
           rating: number
           reviewer_name?: string
           status?: Database["public"]["Enums"]["review_status"]
           title?: string | null
           updated_at?: string
-          user_id?: string
+          user_id?: string | null
         }
         Update: {
           body?: string | null
           created_at?: string
           id?: string
           is_verified_purchase?: boolean
-          product_id?: string
+          order_id?: string | null
+          product_id?: string | null
           rating?: number
           reviewer_name?: string
           status?: Database["public"]["Enums"]["review_status"]
           title?: string | null
           updated_at?: string
-          user_id?: string
+          user_id?: string | null
         }
         Relationships: [
           {

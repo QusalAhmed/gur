@@ -129,6 +129,7 @@ export interface Order {
   events: OrderEvent[];
   isFromDb?: boolean;
   public_token?: string;
+  review_token?: string;
   attribution?: Record<string, any> | null;
   other_orders?: Order[];
 }

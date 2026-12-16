@@ -7,6 +7,7 @@ import {
   dispatchOrderStatusSms,
   renderSmsTemplate,
   normalizeBdPhoneNumber,
+  resolveOrderReviewUrl,
   SmsBangladeshConfig,
   SmsSendResult,
   SmsBalanceResult,
@@ -204,6 +205,22 @@ export async function sendManualOrderSmsAction(params: {
 
     // Manual custom text
     const config = await getSmsConfig();
+    let manualReviewUrl = "";
+    if (
+      supabaseAdmin &&
+      (params.customMessage?.includes("{review_url}") || params.customMessage?.includes("{review_link}"))
+    ) {
+      const targetLookup = isValidUuid(params.orderId)
+        ? supabaseAdmin.from("orders").select("review_token, attribution").eq("id", params.orderId).maybeSingle()
+        : supabaseAdmin.from("orders").select("review_token, attribution").eq("order_number", params.orderNumber).maybeSingle();
+      const { data: orderRow } = await targetLookup;
+      const resolved = await resolveOrderReviewUrl({
+        reviewToken: orderRow?.review_token,
+        cachedShortUrl: orderRow?.attribution?.short_review_url,
+      });
+      manualReviewUrl = resolved.reviewUrl;
+    }
+
     const renderedText = renderSmsTemplate(params.customMessage || "", {
       customer_name: params.customerName || "সম্মানিত গ্রাহক",
       order_number: params.orderNumber,
@@ -212,6 +229,8 @@ export async function sendManualOrderSmsAction(params: {
       courier_name: params.courierName || "Steadfast Courier",
       tracking_code: params.trackingCode || "N/A",
       tracking_url: params.trackingUrl || "",
+      review_url: manualReviewUrl,
+      review_link: manualReviewUrl,
       support_phone: "+880 1700-000001",
       store_name: "খেজুরের খাঁটি গুড়",
     });
