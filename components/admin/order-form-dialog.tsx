@@ -715,13 +715,14 @@ export function OrderFormDialog({
             ? (valid.shipping_phone?.trim() || valid.phone.trim())
             : valid.phone.trim();
 
+          const cleanChannel = (valid.channel || "").trim();
           const baseAttr = order?.attribution || {};
           let orderAttribution: Record<string, any> | undefined = undefined;
-          if (valid.channel !== "web" && matchedInquiry) {
+          if (cleanChannel !== "web" && matchedInquiry) {
             const meta = matchedInquiry.metaTracking || {};
             orderAttribution = {
               ...baseAttr,
-              channel_source: valid.channel,
+              ...(cleanChannel ? { channel_source: cleanChannel } : {}),
               inquiry_ref_code: matchedInquiry.refCode,
               fbp: matchedInquiry.fbp || meta.fbp || baseAttr.fbp || null,
               fbc: matchedInquiry.fbc || meta.fbc || baseAttr.fbc || null,
@@ -738,11 +739,11 @@ export function OrderFormDialog({
                 matched_at: new Date().toISOString(),
               },
             };
-          } else if (valid.channel !== "web" && refCodeInput.trim()) {
+          } else if (cleanChannel !== "web" && refCodeInput.trim()) {
             const cleanRef = extractRefToken(refCodeInput).replace(/^#/, "");
             orderAttribution = {
               ...baseAttr,
-              channel_source: valid.channel,
+              ...(cleanChannel ? { channel_source: cleanChannel } : {}),
               inquiry_ref_code: cleanRef,
               meta_tracking: {
                 ...(baseAttr.meta_tracking || {}),
@@ -750,10 +751,10 @@ export function OrderFormDialog({
               },
             };
           } else {
-            const { inquiry_ref_code: _discard, ...restAttr } = baseAttr;
+            const { inquiry_ref_code: _discard, channel_source: _discardSource, ...restAttr } = baseAttr;
             orderAttribution = {
               ...restAttr,
-              channel_source: valid.channel,
+              ...(cleanChannel ? { channel_source: cleanChannel } : {}),
             };
           }
 
@@ -946,12 +947,13 @@ export function OrderFormDialog({
             notes: updatedNotes,
             events: [editEvent, ...(order.events || [])],
             attribution: (() => {
+              const cleanChannel = (valid.channel || "").trim();
               const baseAttr = order.attribution || {};
-              if (valid.channel !== "web" && matchedInquiry) {
+              if (cleanChannel !== "web" && matchedInquiry) {
                 const meta = matchedInquiry.metaTracking || {};
                 return {
                   ...baseAttr,
-                  channel_source: valid.channel,
+                  ...(cleanChannel ? { channel_source: cleanChannel } : {}),
                   inquiry_ref_code: matchedInquiry.refCode,
                   fbp: matchedInquiry.fbp || meta.fbp || baseAttr.fbp || null,
                   fbc: matchedInquiry.fbc || meta.fbc || baseAttr.fbc || null,
@@ -968,18 +970,18 @@ export function OrderFormDialog({
                     matched_at: new Date().toISOString(),
                   },
                 };
-              } else if (valid.channel !== "web" && refCodeInput.trim()) {
+              } else if (cleanChannel !== "web" && refCodeInput.trim()) {
                 const cleanRef = extractRefToken(refCodeInput).replace(/^#/, "");
                 return {
                   ...baseAttr,
-                  channel_source: valid.channel,
+                  ...(cleanChannel ? { channel_source: cleanChannel } : {}),
                   inquiry_ref_code: cleanRef,
                 };
               }
-              const { inquiry_ref_code: _discard, ...restAttr } = baseAttr;
+              const { inquiry_ref_code: _discard, channel_source: _discardSource, ...restAttr } = baseAttr;
               return {
                 ...restAttr,
-                channel_source: valid.channel,
+                ...(cleanChannel ? { channel_source: cleanChannel } : {}),
               };
             })(),
           };

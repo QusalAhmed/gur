@@ -555,6 +555,7 @@ export function OrderDetailsSheet({
 
   // Channel icon and color
   const renderChannelBadge = () => {
+    if (!order.channel) return null;
     switch (order.channel) {
       case "web":
         return (

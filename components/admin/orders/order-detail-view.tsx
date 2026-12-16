@@ -991,7 +991,11 @@ export function OrderDetailView({
             <CardContent className="px-4 sm:px-6 pb-4 pt-0 space-y-1 text-xs text-muted-foreground">
               <div className="flex justify-between">
                 <span>Channel:</span>
-                <span className="font-semibold text-foreground uppercase">{order.channel || "Web"}</span>
+                {order.channel ? (
+                  <span className="font-semibold text-foreground uppercase">{order.channel}</span>
+                ) : (
+                  <span className="text-muted-foreground">Not set</span>
+                )}
               </div>
               {order.attribution?.utm_source && (
                 <div className="flex justify-between">

@@ -419,7 +419,7 @@ export function formatDbOrderRecord(data: any): Order {
     payment: (data.payment_status as any) || "unpaid",
     fulfillment: (data.fulfillment_status as any) || "unfulfilled",
     method: (data.payment_method as any) || "cod",
-    channel: data.channel || "web",
+    channel: (data.channel || "") as Order["channel"],
     subtotal: Number(data.subtotal) || 0,
     discount_total: Number(data.discount_total) || 0,
     shipping_total: Number(data.shipping_total) || 0,

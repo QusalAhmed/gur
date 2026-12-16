@@ -405,7 +405,7 @@ export async function persistOrderUpdateInternal(
     status: dbStatus,
     payment_status: updatedOrder.payment,
     payment_method: updatedOrder.method || "cod",
-    channel: updatedOrder.channel || "web",
+    channel: updatedOrder.channel ? updatedOrder.channel.trim() || null : null,
     fulfillment_status: updatedOrder.fulfillment,
     shipping_total: shippingTotal,
     discount_total: discountTotal,

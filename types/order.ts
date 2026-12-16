@@ -94,7 +94,7 @@ export interface Order {
   payment: "unpaid" | "partially_paid" | "paid" | "partially_refunded" | "refunded";
   fulfillment: "unfulfilled" | "partial" | "fulfilled";
   method: "cod" | "bkash" | "nagad" | "rocket" | "card" | "bank_transfer" | "credit_terms" | "cash";
-  channel: "web" | "phone" | "whatsapp" | "admin" | "facebook" | "walk_in";
+  channel: "web" | "phone" | "whatsapp" | "admin" | "facebook" | "walk_in" | "";
   subtotal: number;
   discount_total: number;
   shipping_total: number;

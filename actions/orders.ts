@@ -2275,6 +2275,8 @@ export async function createAdminOrderAction(savedOrder: Order): Promise<Order> 
     savedOrder.items || []
   );
 
+  const resolvedChannel = (savedOrder.channel || "").trim() as Order["channel"];
+
   const createdOrder: Order = {
     id: "",
     customer: customerName,
@@ -2295,7 +2297,7 @@ export async function createAdminOrderAction(savedOrder: Order): Promise<Order> 
     payment: resolvedPaymentStatus,
     fulfillment: savedOrder.fulfillment || "unfulfilled",
     method: savedOrder.method || "cod",
-    channel: savedOrder.channel || "phone",
+    channel: resolvedChannel,
     subtotal,
     discount_total: discountTotal,
     shipping_total: shippingTotal,
@@ -2336,7 +2338,7 @@ export async function createAdminOrderAction(savedOrder: Order): Promise<Order> 
     const dbInsertPayload: Record<string, any> = {
       customer_id: matchedCustomerId,
       status: dbStatus,
-      channel: savedOrder.channel || "phone",
+      channel: resolvedChannel || null,
       payment_status: resolvedPaymentStatus,
       fulfillment_status: savedOrder.fulfillment || "unfulfilled",
       payment_method: savedOrder.method || "cod",

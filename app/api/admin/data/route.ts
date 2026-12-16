@@ -248,7 +248,7 @@ export async function GET(req: NextRequest) {
           payment: o.payment_status || "unpaid",
           amount: `৳ ${Number(o.grand_total || 0).toLocaleString("en-BD")}`,
           time: formatDateTime(o.created_at),
-          channel: o.channel || "web",
+          channel: o.channel || "",
         }));
 
         return NextResponse.json({
@@ -325,7 +325,7 @@ export async function GET(req: NextRequest) {
         // Sales channels
         const channelCounts: Record<string, number> = {};
         allOrders.forEach((o) => {
-          const ch = o.channel ? o.channel.charAt(0).toUpperCase() + o.channel.slice(1) : "Web";
+          const ch = o.channel ? o.channel.charAt(0).toUpperCase() + o.channel.slice(1) : "Unassigned";
           channelCounts[ch] = (channelCounts[ch] || 0) + 1;
         });
         const channelPalette = ["#3b82f6", "#8b5cf6", "#22c55e", "#d97706", "#ef4444"];

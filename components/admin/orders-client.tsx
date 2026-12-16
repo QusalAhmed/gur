@@ -2637,15 +2637,17 @@ export function OrdersClient() {
                 ) : null}
               </div>
               <div className="flex items-center gap-1.5 flex-wrap">
-                <Badge
-                  variant="outline"
-                  className={cn(
-                    "text-xs font-mono uppercase px-2 py-0.5 font-bold",
-                    channelBadgeColors[order.channel] || "bg-muted text-muted-foreground"
-                  )}
-                >
-                  {order.channel}
-                </Badge>
+                {order.channel && (
+                  <Badge
+                    variant="outline"
+                    className={cn(
+                      "text-xs font-mono uppercase px-2 py-0.5 font-bold",
+                      channelBadgeColors[order.channel] || "bg-muted text-muted-foreground"
+                    )}
+                  >
+                    {order.channel}
+                  </Badge>
+                )}
                 <span className="text-xs font-medium text-foreground/90 whitespace-nowrap inline-flex items-center gap-1">
                   <Clock className="h-3 w-3 text-amber-600/80 shrink-0" />
                   {formatDateTime(order.date)}

@@ -157,7 +157,7 @@ export async function getAdminAnalyticsAction(
     // Channels
     const channelCounts: Record<string, number> = {};
     orders.forEach((o) => {
-      const ch = o.channel || "web";
+      const ch = o.channel || "unassigned";
       channelCounts[ch] = (channelCounts[ch] || 0) + 1;
     });
 

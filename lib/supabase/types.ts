@@ -328,7 +328,7 @@ export interface DbOrder {
   paused_at?: string | null;
   pause_reason?: string | null;
   is_urgent?: boolean;
-  channel: string;
+  channel: string | null;
   created_at: string;
   updated_at: string;
   items?: DbOrderItem[];
