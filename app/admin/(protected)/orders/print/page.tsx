@@ -162,6 +162,17 @@ export function formatWeightDisplay(kg: number): string {
   return `WEIGHT: ${formatWeightKgDisplay(kg)}`;
 }
 
+/**
+ * Formats an order's placed timestamp/date for printable invoice display in Asia/Dhaka
+ * (e.g. "17 Dec 2026"), returning null if the date is missing or invalid.
+ */
+export function formatInvoiceOrderDate(date: string | Date | null | undefined): string | null {
+  const dateKey = toDhakaDateKey(date);
+  if (!dateKey) return null;
+  const formatted = formatSendingDateDisplay(dateKey);
+  return formatted || null;
+}
+
 function PrintContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -915,6 +926,7 @@ function PrintContent() {
                   ?.join(" ") || String(courierConsignmentId).replace(/^#+/, "")
               : null;
             const totalWeightKg = resolveOrderTotalWeightKg(order);
+            const placedDateDisplay = formatInvoiceOrderDate(order.date);
 
             return (
               <div key={order.id} className="relative print-sticker-item">
@@ -1038,6 +1050,13 @@ function PrintContent() {
                         <span className="font-bold text-[11px] select-all leading-tight">
                           {(order as any).invoice_number}
                         </span>
+                      </div>
+                    )}
+
+                    {placedDateDisplay && (
+                      <div className="flex items-center justify-between gap-1 text-[8.5px] font-bold py-0.5 bg-white text-black my-0.5 leading-tight">
+                        <span className="uppercase tracking-wider">PLACED ON:</span>
+                        <span className="font-black select-all">{placedDateDisplay}</span>
                       </div>
                     )}
 
