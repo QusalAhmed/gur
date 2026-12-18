@@ -9,6 +9,14 @@ import {
   getSteadfastDeliveryRecordInternal,
   batchGetSteadfastDeliveryRecordsInternal,
 } from "@/lib/steadfast-service";
+import {
+  checkBdCourierConnectionInternal,
+  getBdCourierPlanInternal,
+} from "@/lib/bdcourier-service";
+import type {
+  BdCourierConnectionResult,
+  BdCourierPlanResult,
+} from "@/lib/bdcourier";
 import type { Order } from "@/types/order";
 import type {
   BookSteadfastResponse,
@@ -155,5 +163,51 @@ export async function batchGetSteadfastDeliveryRecordsAction(
     return await batchGetSteadfastDeliveryRecordsInternal(phones);
   } catch {
     return {};
+  }
+}
+
+/**
+ * Server Action: Test BD Courier API connection & authentication.
+ */
+export async function checkBdCourierConnectionAction(
+  overrideApiKey?: string
+): Promise<BdCourierConnectionResult> {
+  try {
+    await assertStaffRole(["owner", "admin"]);
+    const trimmed =
+      typeof overrideApiKey === "string" &&
+      overrideApiKey.trim() &&
+      overrideApiKey.trim() !== "********"
+        ? overrideApiKey.trim()
+        : undefined;
+    return await checkBdCourierConnectionInternal(trimmed);
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || "Unauthorized or failed to check BD Courier connection.",
+    };
+  }
+}
+
+/**
+ * Server Action: Fetch BD Courier plan limits and remaining call quota.
+ */
+export async function getBdCourierPlanAction(
+  overrideApiKey?: string
+): Promise<BdCourierPlanResult> {
+  try {
+    await assertStaffRole(["owner", "admin"]);
+    const trimmed =
+      typeof overrideApiKey === "string" &&
+      overrideApiKey.trim() &&
+      overrideApiKey.trim() !== "********"
+        ? overrideApiKey.trim()
+        : undefined;
+    return await getBdCourierPlanInternal(trimmed);
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || "Unauthorized or failed to fetch BD Courier plan.",
+    };
   }
 }

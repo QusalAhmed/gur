@@ -15,7 +15,12 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useSteadfastDeliveryRecord } from "@/hooks/use-steadfast-delivery-record";
-import { assessSteadfastDeliveryRisk, type SteadfastDeliveryRecord } from "@/lib/steadfast";
+import {
+  assessSteadfastDeliveryRisk,
+  getEffectiveDeliveryOverview,
+  type SteadfastDeliveryRecord,
+} from "@/lib/steadfast";
+import type { BdCourierRecord } from "@/lib/bdcourier";
 import {
   Popover,
   PopoverContent,
@@ -169,15 +174,19 @@ export function SteadfastDeliveryRecordBadge({
   }
 
   const risk = assessSteadfastDeliveryRisk(record);
-  const deliveryRatio = record.delivery_ratio;
-  const cancellationRatio =
-    record.cancellation_ratio ?? (deliveryRatio !== null ? 100 - deliveryRatio : null);
-  const volumeLabel = record.volume_range
+  const overview = getEffectiveDeliveryOverview(record);
+  const deliveryRatio = overview.deliveryRatio;
+  const cancellationRatio = overview.cancellationRatio;
+  const bdCouriers = record.bdcourier?.couriers ?? [];
+  const activeBdCouriers = bdCouriers.filter((c) => c.total_parcel > 0);
+  const volumeLabel = overview.hasBdCourierParcels && overview.bdSummary
+    ? `${overview.bdSummary.success_parcel}/${overview.bdSummary.total_parcel} parcels`
+    : record.volume_range
     ? `${record.volume_range} parcels`
     : record.volume_band
     ? `${record.volume_band} vol`
     : "";
-  const reportsCount = record.total_reports || 0;
+  const reportsCount = overview.totalReports;
   const fraudCategories =
     record.fraud_categories &&
     typeof record.fraud_categories === "object" &&
@@ -185,13 +194,28 @@ export function SteadfastDeliveryRecordBadge({
       ? Object.entries(record.fraud_categories)
       : [];
 
-  const timeInfo = formatRelativeTime(record.updated_at || record.stored_at || record.fetchedAt);
+  const timeInfo = formatRelativeTime(
+    record.bdcourier?.updated_at || record.updated_at || record.stored_at || record.fetchedAt
+  );
   const recordSource = record.source || source || "api";
 
   // =========================================================================
   // 1. COMPACT VARIANT (For Orders Table)
   // =========================================================================
   if (variant === "compact") {
+    const compactCountLabel =
+      overview.hasBdCourierParcels && overview.bdSummary
+        ? ` (${overview.bdSummary.success_parcel}/${overview.bdSummary.total_parcel})`
+        : record.volume_range
+        ? ` (${record.volume_range})`
+        : "";
+
+    const courierTooltipSuffix =
+      overview.hasBdCourierParcels && overview.bdSummary
+        ? ` • All Couriers: ${overview.bdSummary.success_parcel}/${overview.bdSummary.total_parcel}` +
+          (overview.steadfastRatio !== null ? ` • Steadfast: ${overview.steadfastRatio}%` : "")
+        : "";
+
     return (
       <div className={`mt-0.5 ${className}`}>
         <Popover open={isOpen} onOpenChange={setIsOpen}>
@@ -200,7 +224,7 @@ export function SteadfastDeliveryRecordBadge({
               type="button"
               onClick={(e) => e.stopPropagation()}
               className={`group inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-medium border transition-all cursor-pointer select-none max-w-full truncate shadow-xs ${risk.badgeClass}`}
-              title={`Delivery record: ${risk.badgeLabel} • Click for details (${
+              title={`Delivery record: ${risk.badgeLabel}${courierTooltipSuffix} • Click for details (${
                 recordSource === "db" ? `DB: ${timeInfo.relative}` : "Live API"
               })`}
             >
@@ -216,7 +240,7 @@ export function SteadfastDeliveryRecordBadge({
 
               <span className="truncate">
                 {deliveryRatio !== null ? `${deliveryRatio}% Delivered` : "New Buyer"}
-                {record.volume_range ? ` (${record.volume_range})` : ""}
+                {compactCountLabel}
               </span>
 
               {reportsCount > 0 && (
@@ -232,7 +256,7 @@ export function SteadfastDeliveryRecordBadge({
                   <Database className="h-3 w-3 text-muted-foreground/70 shrink-0 ml-0.5" />
                 </span>
               ) : (
-                <span title="Live Steadfast API">
+                <span title="Live Courier API">
                   <Sparkles className="h-3 w-3 text-amber-500 shrink-0 ml-0.5" />
                 </span>
               )}
@@ -240,7 +264,7 @@ export function SteadfastDeliveryRecordBadge({
           </PopoverTrigger>
 
           <PopoverContent
-            className="w-80 p-3.5 shadow-xl rounded-xl border bg-popover text-popover-foreground z-50 text-xs"
+            className="w-96 max-w-[calc(100vw-2rem)] max-h-[75vh] overflow-y-auto p-3.5 shadow-xl rounded-xl border bg-popover text-popover-foreground z-50 text-xs"
             align="start"
             sideOffset={6}
             onClick={(e) => e.stopPropagation()}
@@ -277,7 +301,7 @@ export function SteadfastDeliveryRecordBadge({
               <HelpCircle className="h-4 w-4 text-slate-500 shrink-0" />
             )}
             <div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
                 <span className="font-semibold text-foreground">
                   {deliveryRatio !== null
                     ? `${deliveryRatio}% Delivery Success Rate`
@@ -298,7 +322,7 @@ export function SteadfastDeliveryRecordBadge({
                 ) : recordSource === "db_fallback" ? (
                   <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400">
                     <Database className="h-3 w-3" />
-                    <span>DB Record (Rate limit fallback)</span>
+                    <span>DB Record (API fallback)</span>
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 text-sky-700 dark:text-sky-400">
@@ -316,14 +340,41 @@ export function SteadfastDeliveryRecordBadge({
             onClick={handleRefresh}
             disabled={isManualRefreshing || isFetching}
             className="p-1 rounded text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-            title="Refresh record from Steadfast"
+            title="Refresh record from Steadfast & BD Courier"
           >
             <RefreshCw className={`h-3 w-3 ${isManualRefreshing || isFetching ? "animate-spin" : ""}`} />
           </button>
         </div>
 
+        {/* Per-courier inline pills + Steadfast Direct */}
+        {(activeBdCouriers.length > 0 || overview.steadfastRatio !== null) && (
+          <div className="mt-2 flex flex-wrap gap-1">
+            {activeBdCouriers.map((c) => (
+              <span
+                key={c.key}
+                className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-background/70 border border-border/60 font-medium text-foreground"
+              >
+                <span>{c.name}:</span>
+                <span className="font-mono font-semibold">{c.success_ratio}%</span>
+                <span className="text-muted-foreground font-mono">
+                  ({c.success_parcel}/{c.total_parcel})
+                </span>
+              </span>
+            ))}
+            {overview.steadfastRatio !== null && (
+              <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-background/70 border border-amber-500/30 font-medium text-foreground">
+                <span>Steadfast Direct:</span>
+                <span className="font-mono font-semibold">{overview.steadfastRatio}%</span>
+                {record.volume_range && (
+                  <span className="text-muted-foreground font-mono">({record.volume_range})</span>
+                )}
+              </span>
+            )}
+          </div>
+        )}
+
         {/* Short advice & summary */}
-        <p className="mt-1 text-[11px] text-foreground/80 leading-relaxed">
+        <p className="mt-1.5 text-[11px] text-foreground/80 leading-relaxed">
           {risk.recommendation}
         </p>
 
@@ -338,7 +389,7 @@ export function SteadfastDeliveryRecordBadge({
   }
 
   // =========================================================================
-  // 3. EXPANDED VARIANT (For Order Details Sheet)
+  // 3. EXPANDED VARIANT (For Order Details Sheet & Call Drawer)
   // =========================================================================
   return (
     <div className={`mt-2 p-3 rounded-xl border bg-card/60 space-y-2.5 shadow-xs ${className}`}>
@@ -348,7 +399,7 @@ export function SteadfastDeliveryRecordBadge({
             <Truck className="h-4 w-4" />
           </div>
           <div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 flex-wrap">
               <span className="text-xs font-bold text-foreground">Courier Delivery Record</span>
               <span className={`text-[10px] font-semibold px-1.5 py-0.2 rounded border ${risk.badgeClass}`}>
                 {risk.level === "safe"
@@ -375,7 +426,7 @@ export function SteadfastDeliveryRecordBadge({
               ) : (
                 <span className="inline-flex items-center gap-1 text-sky-700 dark:text-sky-400 font-medium">
                   <Sparkles className="h-2.5 w-2.5" />
-                  <span>Live Steadfast API</span>
+                  <span>Live Courier APIs</span>
                 </span>
               )}
               {timeInfo.full && (
@@ -394,13 +445,13 @@ export function SteadfastDeliveryRecordBadge({
           onClick={handleRefresh}
           disabled={isManualRefreshing || isFetching}
           className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground cursor-pointer"
-          title="Force refresh from Steadfast Courier"
+          title="Force refresh from BD Courier & Steadfast"
         >
           <RefreshCw className={`h-3 w-3 ${isManualRefreshing || isFetching ? "animate-spin" : ""}`} />
         </Button>
       </div>
 
-      {/* Progress Bar (Delivery Ratio vs Cancellation Ratio) */}
+      {/* Progress Bar (Overall Delivery Ratio vs Cancellation Ratio) */}
       {deliveryRatio !== null ? (
         <div className="space-y-1">
           <div className="flex justify-between text-[11px]">
@@ -420,7 +471,7 @@ export function SteadfastDeliveryRecordBadge({
         </div>
       ) : (
         <div className="p-2 rounded bg-muted/50 text-[11px] text-muted-foreground italic text-center">
-          No finished parcels recorded in Steadfast for this phone number yet.
+          No finished parcels recorded across couriers for this phone number yet.
         </div>
       )}
 
@@ -429,21 +480,33 @@ export function SteadfastDeliveryRecordBadge({
         <div className="p-1.5 rounded-lg bg-muted/40 border border-border/50">
           <span className="text-[10px] text-muted-foreground block">Delivered</span>
           <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400 font-mono">
-            {deliveryRatio !== null ? `${deliveryRatio}%` : "N/A"}
+            {overview.hasBdCourierParcels && overview.bdSummary
+              ? `${overview.bdSummary.success_parcel} (${deliveryRatio}%)`
+              : deliveryRatio !== null
+              ? `${deliveryRatio}%`
+              : "N/A"}
           </span>
         </div>
 
         <div className="p-1.5 rounded-lg bg-muted/40 border border-border/50">
-          <span className="text-[10px] text-muted-foreground block">Cancellation</span>
+          <span className="text-[10px] text-muted-foreground block">Cancelled</span>
           <span className="text-xs font-bold text-rose-600 dark:text-rose-400 font-mono">
-            {cancellationRatio !== null ? `${cancellationRatio}%` : "N/A"}
+            {overview.hasBdCourierParcels && overview.bdSummary
+              ? `${overview.bdSummary.cancelled_parcel} (${cancellationRatio}%)`
+              : cancellationRatio !== null
+              ? `${cancellationRatio}%`
+              : "N/A"}
           </span>
         </div>
 
         <div className="p-1.5 rounded-lg bg-muted/40 border border-border/50">
-          <span className="text-[10px] text-muted-foreground block">Volume</span>
+          <span className="text-[10px] text-muted-foreground block">
+            {overview.hasBdCourierParcels ? "Total Parcels" : "Volume"}
+          </span>
           <span className="text-xs font-semibold text-foreground font-mono">
-            {record.volume_range || record.volume_band || "None"}
+            {overview.hasBdCourierParcels && overview.bdSummary
+              ? overview.bdSummary.total_parcel
+              : record.volume_range || record.volume_band || "None"}
           </span>
         </div>
 
@@ -459,31 +522,219 @@ export function SteadfastDeliveryRecordBadge({
         </div>
       </div>
 
-      {/* Fraud/Dispute reports breakdown */}
-      {fraudCategories.length > 0 && (
-        <div className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/20 text-xs space-y-1">
-          <div className="flex items-center gap-1 font-semibold text-rose-800 dark:text-rose-300 text-[11px]">
-            <Flag className="h-3 w-3 text-rose-600 shrink-0" />
-            <span>Merchant Complaint Reasons:</span>
-          </div>
-          <div className="flex flex-wrap gap-1 pt-0.5">
-            {fraudCategories.map(([cat, count]) => (
-              <span
-                key={cat}
-                className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-rose-200/60 dark:bg-rose-900/40 text-rose-900 dark:text-rose-200 font-medium"
-              >
-                <span>{cat.replace(/_/g, " ")}:</span>
-                <b className="font-mono">{count}</b>
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
+      {/* BD Courier All-Courier Breakdown */}
+      <BdCourierBreakdownSection
+        bdcourier={record.bdcourier}
+        error={record.bdcourier_error}
+      />
+
+      {/* Steadfast Direct Score */}
+      <SteadfastDirectSection record={record} />
+
+      {/* Fraud/Dispute reports breakdown (Steadfast categories + BD Courier detailed reports) */}
+      <FraudReportsSection
+        fraudCategories={fraudCategories}
+        bdReports={record.bdcourier?.reports ?? []}
+      />
 
       {/* Recommendation alert */}
       <p className="text-[11px] text-muted-foreground leading-normal italic px-0.5">
         💡 {risk.recommendation}
       </p>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Shared Breakdown & Reports Subcomponents
+// ─────────────────────────────────────────────────────────────────────────────
+function BdCourierBreakdownSection({
+  bdcourier,
+  error,
+}: {
+  bdcourier?: BdCourierRecord | null;
+  error?: string | null;
+}) {
+  const effectiveError = error || bdcourier?.error;
+  const couriers = bdcourier?.couriers ?? [];
+  const activeCouriers = couriers.filter((c) => c.total_parcel > 0);
+  const zeroCouriers = couriers.filter((c) => c.total_parcel === 0);
+
+  if (!bdcourier && !effectiveError) {
+    return null;
+  }
+
+  return (
+    <div className="p-2 rounded-lg bg-muted/30 border border-border/60 space-y-1.5 text-[11px]">
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-semibold text-foreground">
+          All Couriers (BD Courier)
+        </span>
+        {bdcourier?.summary && (
+          <span className="font-mono text-[10px] text-muted-foreground">
+            {bdcourier.summary.success_parcel}/{bdcourier.summary.total_parcel} delivered
+          </span>
+        )}
+      </div>
+
+      {activeCouriers.length > 0 ? (
+        <div className="space-y-1">
+          {activeCouriers.map((courier) => (
+            <div key={courier.key} className="space-y-0.5">
+              <div className="flex items-center justify-between gap-2 text-[10px]">
+                <span className="font-medium text-foreground truncate">
+                  {courier.name}
+                </span>
+                <div className="flex items-center gap-2 font-mono shrink-0">
+                  <span className="text-emerald-700 dark:text-emerald-400">
+                    {courier.success_parcel}✓
+                  </span>
+                  {courier.cancelled_parcel > 0 && (
+                    <span className="text-rose-600 dark:text-rose-400">
+                      {courier.cancelled_parcel}✕
+                    </span>
+                  )}
+                  <span className="text-muted-foreground">
+                    /{courier.total_parcel}
+                  </span>
+                  <span
+                    className={`font-semibold w-11 text-right ${
+                      courier.success_ratio >= 80
+                        ? "text-emerald-700 dark:text-emerald-400"
+                        : courier.success_ratio >= 50
+                        ? "text-amber-700 dark:text-amber-400"
+                        : "text-rose-600 dark:text-rose-400"
+                    }`}
+                  >
+                    {courier.success_ratio}%
+                  </span>
+                </div>
+              </div>
+              <div className="h-1 w-full rounded-full bg-rose-200/70 dark:bg-rose-950/70 overflow-hidden">
+                <div
+                  className="h-full bg-emerald-500 rounded-full"
+                  style={{
+                    width: `${Math.min(100, Math.max(0, courier.success_ratio))}%`,
+                  }}
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : !effectiveError ? (
+        <p className="text-[10px] text-muted-foreground italic">
+          No parcel history found across Pathao, SteadFast, Redx, PaperFly, CarryBee, ParcelDex, or CourrierFast.
+        </p>
+      ) : null}
+
+      {zeroCouriers.length > 0 && (
+        <p className="text-[9px] text-muted-foreground truncate" title={zeroCouriers.map((c) => c.name).join(", ")}>
+          0 parcels: {zeroCouriers.map((c) => c.name).join(", ")}
+        </p>
+      )}
+
+      {effectiveError && (
+        <p className="text-[10px] text-amber-700 dark:text-amber-400">
+          BD Courier notice: {effectiveError}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function SteadfastDirectSection({ record }: { record: SteadfastDeliveryRecord }) {
+  const hasSteadfastRatio = record.delivery_ratio !== null;
+  if (!hasSteadfastRatio && !record.steadfast_error && !record.volume_range && !record.volume_band) {
+    return null;
+  }
+
+  return (
+    <div className="px-2 py-1.5 rounded-lg bg-amber-500/5 border border-amber-500/20 flex items-center justify-between gap-2 text-[10px]">
+      <span className="font-semibold text-amber-900 dark:text-amber-300">
+        Steadfast Direct
+      </span>
+      {hasSteadfastRatio ? (
+        <div className="flex items-center gap-2 font-mono">
+          <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+            {record.delivery_ratio}% Del
+          </span>
+          {(record.volume_range || record.volume_band) && (
+            <span className="text-muted-foreground">
+              • Vol: {record.volume_range || record.volume_band}
+            </span>
+          )}
+        </div>
+      ) : (
+        <span className="text-amber-700 dark:text-amber-400 truncate">
+          {record.steadfast_error || "Unavailable"}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function FraudReportsSection({
+  fraudCategories,
+  bdReports,
+}: {
+  fraudCategories: [string, any][];
+  bdReports: NonNullable<BdCourierRecord["reports"]>;
+}) {
+  if (fraudCategories.length === 0 && bdReports.length === 0) {
+    return null;
+  }
+
+  return (
+    <div className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/20 text-xs space-y-1.5">
+      <div className="flex items-center gap-1 font-semibold text-rose-800 dark:text-rose-300 text-[11px]">
+        <Flag className="h-3 w-3 text-rose-600 shrink-0" />
+        <span>Merchant Complaint &amp; Fraud Reports:</span>
+      </div>
+
+      {fraudCategories.length > 0 && (
+        <div className="flex flex-wrap gap-1">
+          {fraudCategories.map(([cat, count]) => (
+            <span
+              key={cat}
+              className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-rose-200/60 dark:bg-rose-900/40 text-rose-900 dark:text-rose-200 font-medium"
+            >
+              <span>{cat.replace(/_/g, " ")}:</span>
+              <b className="font-mono">{String(count)}</b>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {bdReports.length > 0 && (
+        <div className="space-y-1 pt-0.5">
+          {bdReports.slice(0, 5).map((rep, idx) => (
+            <div
+              key={rep.id || idx}
+              className="p-1.5 rounded bg-background/70 border border-rose-500/20 text-[10px] space-y-0.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-rose-800 dark:text-rose-300">
+                  {rep.courierName || "Courier"}
+                  {rep.name ? ` • ${rep.name}` : ""}
+                </span>
+                {rep.created_at && (
+                  <span className="text-[9px] text-muted-foreground font-mono">
+                    {formatRelativeTime(rep.created_at).relative}
+                  </span>
+                )}
+              </div>
+              {rep.details && (
+                <p className="text-foreground/90 leading-snug">{rep.details}</p>
+              )}
+            </div>
+          ))}
+          {bdReports.length > 5 && (
+            <p className="text-[9px] text-rose-700 dark:text-rose-300">
+              +{bdReports.length - 5} more report(s)
+            </p>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -506,10 +757,10 @@ function DeliveryRecordContent({
   onRefresh: (e: React.MouseEvent) => void;
   isRefreshing: boolean;
 }) {
-  const deliveryRatio = record.delivery_ratio;
-  const cancellationRatio =
-    record.cancellation_ratio ?? (deliveryRatio !== null ? 100 - deliveryRatio : null);
-  const reportsCount = record.total_reports || 0;
+  const overview = getEffectiveDeliveryOverview(record);
+  const deliveryRatio = overview.deliveryRatio;
+  const cancellationRatio = overview.cancellationRatio;
+  const reportsCount = overview.totalReports;
   const fraudCategories =
     record.fraud_categories &&
     typeof record.fraud_categories === "object" &&
@@ -525,7 +776,7 @@ function DeliveryRecordContent({
           <Truck className="h-4 w-4 text-amber-600 shrink-0" />
           <div>
             <h4 className="font-semibold text-xs leading-none text-foreground">
-              Steadfast Delivery Record
+              Courier Delivery History
             </h4>
             <div className="flex items-center gap-1.5 mt-0.5">
               <span className="font-mono text-[10px] text-muted-foreground">{record.phone}</span>
@@ -543,7 +794,7 @@ function DeliveryRecordContent({
               ) : (
                 <span className="inline-flex items-center gap-0.5 text-[9px] text-sky-700 dark:text-sky-400 font-medium">
                   <Sparkles className="h-2.5 w-2.5" />
-                  <span>Live API</span>
+                  <span>Live APIs</span>
                 </span>
               )}
             </div>
@@ -555,7 +806,7 @@ function DeliveryRecordContent({
           onClick={onRefresh}
           disabled={isRefreshing}
           className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-          title={`Refresh live data from Steadfast${timeInfo.full ? ` (Stored: ${timeInfo.full})` : ""}`}
+          title={`Refresh live data from BD Courier & Steadfast${timeInfo.full ? ` (Stored: ${timeInfo.full})` : ""}`}
         >
           <RefreshCw className={`h-3 w-3 ${isRefreshing ? "animate-spin" : ""}`} />
         </button>
@@ -581,16 +832,20 @@ function DeliveryRecordContent({
         </div>
       ) : (
         <div className="p-2 rounded bg-muted/60 text-[11px] text-muted-foreground italic text-center">
-          No finished parcels in Steadfast for this customer yet.
+          No finished parcels recorded across couriers for this customer yet.
         </div>
       )}
 
       {/* 3-Column Mini Grid */}
       <div className="grid grid-cols-3 gap-1 text-center pt-0.5">
         <div className="p-1.5 rounded-lg bg-muted/50 border">
-          <span className="text-[10px] text-muted-foreground block">Volume</span>
+          <span className="text-[10px] text-muted-foreground block">
+            {overview.hasBdCourierParcels ? "Parcels" : "Volume"}
+          </span>
           <span className="text-xs font-semibold text-foreground font-mono">
-            {record.volume_range || record.volume_band || "0"}
+            {overview.hasBdCourierParcels && overview.bdSummary
+              ? `${overview.bdSummary.success_parcel}/${overview.bdSummary.total_parcel}`
+              : record.volume_range || record.volume_band || "0"}
           </span>
         </div>
 
@@ -613,25 +868,17 @@ function DeliveryRecordContent({
         </div>
       </div>
 
-      {/* Fraud categories breakdown if any reports */}
-      {fraudCategories.length > 0 && (
-        <div className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/20 text-[11px] space-y-1">
-          <div className="flex items-center gap-1 font-semibold text-rose-800 dark:text-rose-300">
-            <Flag className="h-3 w-3 text-rose-600 shrink-0" />
-            <span>Reported Issues by Merchants:</span>
-          </div>
-          <div className="flex flex-wrap gap-1">
-            {fraudCategories.map(([cat, count]) => (
-              <span
-                key={cat}
-                className="text-[9px] px-1 py-0.2 rounded bg-rose-200/70 dark:bg-rose-900/50 text-rose-900 dark:text-rose-100 font-medium"
-              >
-                {cat.replace(/_/g, " ")}: {count}
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
+      <BdCourierBreakdownSection
+        bdcourier={record.bdcourier}
+        error={record.bdcourier_error}
+      />
+
+      <SteadfastDirectSection record={record} />
+
+      <FraudReportsSection
+        fraudCategories={fraudCategories}
+        bdReports={record.bdcourier?.reports ?? []}
+      />
 
       {/* Storing timestamp details */}
       {timeInfo.full && (

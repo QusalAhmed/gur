@@ -66,6 +66,10 @@ export interface SiteSettingsMap {
   "shipping.free_delivery_enabled"?: boolean;
   "shipping.free_delivery_threshold"?: number;
 
+  // Courier Delivery History (BD Courier)
+  "courier.bdcourier_enabled"?: boolean;
+  "courier.bdcourier_api_key"?: string;
+
   // Inventory Thresholds & Production
   "inventory.low_stock_threshold_bulk"?: number;
   "inventory.low_stock_threshold_retail"?: number;

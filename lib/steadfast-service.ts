@@ -18,6 +18,15 @@ import {
   type SteadfastDeliveryRecord,
   type GetSteadfastDeliveryRecordResponse,
 } from "@/lib/steadfast";
+import {
+  mapDbRowToBdCourierRecord,
+  type BdCourierRecord,
+} from "@/lib/bdcourier";
+import {
+  fetchBdCourierDeliveryRecord,
+  getBdCourierConfig,
+  type FetchBdCourierResult,
+} from "@/lib/bdcourier-service";
 
 const STEADFAST_BASE_URL =
   process.env.STEADFAST_BASE_URL || "https://portal.packzy.com/api/v1";
@@ -863,6 +872,93 @@ const deliveryRecordCache = new Map<
 const RECORD_CACHE_TTL_MS = 15 * 60 * 1000;
 const DB_FRESHNESS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
+type FetchSteadfastScoreResult =
+  | { status: "ok"; data: Record<string, any> }
+  | { status: "error"; error: string; isRateLimited?: boolean };
+
+function mapDbRowToSteadfastDeliveryRecord(
+  row: Record<string, any>,
+  source: "db" | "api" | "db_fallback",
+  bdcourierOverride?: BdCourierRecord | null
+): SteadfastDeliveryRecord {
+  const bdcourier =
+    bdcourierOverride !== undefined
+      ? bdcourierOverride
+      : mapDbRowToBdCourierRecord(row, source);
+
+  return {
+    status: 200,
+    phone: row.phone,
+    delivery_ratio:
+      row.delivery_ratio != null ? Number(row.delivery_ratio) : null,
+    cancellation_ratio:
+      row.cancellation_ratio != null ? Number(row.cancellation_ratio) : null,
+    return_ratio: row.return_ratio != null ? Number(row.return_ratio) : null,
+    volume_band: row.volume_band || null,
+    volume_range: row.volume_range || null,
+    delivered_count:
+      row.delivered_count != null ? Number(row.delivered_count) : null,
+    cancelled_count:
+      row.cancelled_count != null ? Number(row.cancelled_count) : null,
+    total_reports: row.total_reports != null ? Number(row.total_reports) : 0,
+    fraud_categories: row.fraud_categories || {},
+    doubtful_reports: Boolean(row.doubtful_reports),
+    scoring_disabled: true,
+    fetchedAt: row.bdcourier_updated_at || row.updated_at || row.stored_at,
+    stored_at: row.stored_at,
+    updated_at: row.updated_at,
+    source,
+    bdcourier,
+  };
+}
+
+async function fetchSteadfastFraudScore(
+  cleanPhone: string
+): Promise<FetchSteadfastScoreResult> {
+  try {
+    const { apiKey, secretKey } = getSteadfastCredentials();
+    const response = await fetch(
+      `${STEADFAST_BASE_URL}/fraud_check/score/${encodeURIComponent(cleanPhone)}`,
+      {
+        method: "GET",
+        headers: {
+          "Api-Key": apiKey,
+          "Secret-Key": secretKey,
+          "Content-Type": "application/json",
+        },
+        cache: "no-store",
+        signal: AbortSignal.timeout(10_000),
+      }
+    );
+
+    if (response.status === 429) {
+      return {
+        status: "error",
+        error:
+          "Steadfast rate limit exceeded. Please wait a moment before trying again.",
+        isRateLimited: true,
+      };
+    }
+
+    const data = await response.json().catch(() => null);
+    if (!response.ok || data?.status !== 200) {
+      return {
+        status: "error",
+        error: data?.message || `Steadfast API error (${response.status})`,
+      };
+    }
+
+    return { status: "ok", data };
+  } catch (err: any) {
+    return {
+      status: "error",
+      error:
+        err?.message ||
+        "Failed to connect to Steadfast delivery records service.",
+    };
+  }
+}
+
 export async function getSteadfastDeliveryRecordInternal(
   phone: string,
   skipCache: boolean = false
@@ -877,10 +973,14 @@ export async function getSteadfastDeliveryRecordInternal(
     }
 
     const client = getSupabaseAdmin();
+    const bdConfig = await getBdCourierConfig();
+    const bdCourierActive = bdConfig.enabled && Boolean(bdConfig.apiKey);
 
     if (!skipCache) {
       const cached = deliveryRecordCache.get(cleanPhone);
-      if (cached && Date.now() < cached.expiresAt) {
+      const hasCachedBdOrNotNeeded =
+        !bdCourierActive || cached?.record.bdcourier != null;
+      if (cached && Date.now() < cached.expiresAt && hasCachedBdOrNotNeeded) {
         return {
           success: true,
           data: cached.record,
@@ -891,7 +991,7 @@ export async function getSteadfastDeliveryRecordInternal(
       }
     }
 
-    let dbRecord: any = null;
+    let dbRecord: Record<string, any> | null = null;
     try {
       const { data, error } = await client
         .from("customer_delivery_reports")
@@ -906,251 +1006,278 @@ export async function getSteadfastDeliveryRecordInternal(
       console.warn("DB lookup for delivery report failed:", err?.message || err);
     }
 
-    if (dbRecord && !skipCache) {
-      const recordDate = new Date(
-        dbRecord.updated_at || dbRecord.stored_at
-      ).getTime();
-      const ageMs = Date.now() - recordDate;
+    const dbBdCourier = mapDbRowToBdCourierRecord(dbRecord, "db");
 
-      if (ageMs < DB_FRESHNESS_TTL_MS) {
-        const record: SteadfastDeliveryRecord = {
-          status: 200,
-          phone: dbRecord.phone,
-          delivery_ratio:
-            dbRecord.delivery_ratio != null ? Number(dbRecord.delivery_ratio) : null,
-          cancellation_ratio:
-            dbRecord.cancellation_ratio != null
-              ? Number(dbRecord.cancellation_ratio)
-              : null,
-          return_ratio:
-            dbRecord.return_ratio != null ? Number(dbRecord.return_ratio) : null,
-          volume_band: dbRecord.volume_band || null,
-          volume_range: dbRecord.volume_range || null,
-          delivered_count:
-            dbRecord.delivered_count != null ? Number(dbRecord.delivered_count) : null,
-          cancelled_count:
-            dbRecord.cancelled_count != null ? Number(dbRecord.cancelled_count) : null,
-          total_reports:
-            dbRecord.total_reports != null ? Number(dbRecord.total_reports) : 0,
-          fraud_categories: dbRecord.fraud_categories || {},
-          doubtful_reports: Boolean(dbRecord.doubtful_reports),
-          scoring_disabled: true,
-          fetchedAt: dbRecord.updated_at || dbRecord.stored_at,
-          stored_at: dbRecord.stored_at,
-          updated_at: dbRecord.updated_at,
-          source: "db",
-        };
+    const steadfastAgeMs =
+      dbRecord && (dbRecord.updated_at || dbRecord.stored_at)
+        ? Date.now() -
+          new Date(dbRecord.updated_at || dbRecord.stored_at).getTime()
+        : Infinity;
+    const isSteadfastFresh =
+      !skipCache && dbRecord != null && steadfastAgeMs < DB_FRESHNESS_TTL_MS;
 
-        deliveryRecordCache.set(cleanPhone, {
-          record,
-          expiresAt: Date.now() + RECORD_CACHE_TTL_MS,
-        });
+    const bdAgeMs = dbRecord?.bdcourier_updated_at
+      ? Date.now() - new Date(dbRecord.bdcourier_updated_at).getTime()
+      : Infinity;
+    const isBdCourierFresh =
+      !bdCourierActive ||
+      (!skipCache && dbBdCourier != null && bdAgeMs < DB_FRESHNESS_TTL_MS);
 
-        return {
-          success: true,
-          data: record,
-          fromCache: true,
-          source: "db",
-          storedAt: record.updated_at || record.stored_at,
-        };
-      }
-    }
-
-    const { apiKey, secretKey } = getSteadfastCredentials();
-
-    const response = await fetch(
-      `${STEADFAST_BASE_URL}/fraud_check/score/${encodeURIComponent(cleanPhone)}`,
-      {
-        method: "GET",
-        headers: {
-          "Api-Key": apiKey,
-          "Secret-Key": secretKey,
-          "Content-Type": "application/json",
-        },
-        cache: "no-store",
-      }
-    );
-
-    if (response.status === 429) {
-      if (dbRecord) {
-        const fallbackRecord: SteadfastDeliveryRecord = {
-          status: 200,
-          phone: dbRecord.phone,
-          delivery_ratio:
-            dbRecord.delivery_ratio != null ? Number(dbRecord.delivery_ratio) : null,
-          cancellation_ratio:
-            dbRecord.cancellation_ratio != null
-              ? Number(dbRecord.cancellation_ratio)
-              : null,
-          return_ratio:
-            dbRecord.return_ratio != null ? Number(dbRecord.return_ratio) : null,
-          volume_band: dbRecord.volume_band || null,
-          volume_range: dbRecord.volume_range || null,
-          delivered_count:
-            dbRecord.delivered_count != null ? Number(dbRecord.delivered_count) : null,
-          cancelled_count:
-            dbRecord.cancelled_count != null ? Number(dbRecord.cancelled_count) : null,
-          total_reports:
-            dbRecord.total_reports != null ? Number(dbRecord.total_reports) : 0,
-          fraud_categories: dbRecord.fraud_categories || {},
-          doubtful_reports: Boolean(dbRecord.doubtful_reports),
-          scoring_disabled: true,
-          fetchedAt: dbRecord.updated_at || dbRecord.stored_at,
-          stored_at: dbRecord.stored_at,
-          updated_at: dbRecord.updated_at,
-          source: "db_fallback",
-        };
-
-        return {
-          success: true,
-          data: fallbackRecord,
-          isRateLimited: true,
-          fromCache: true,
-          source: "db_fallback",
-          storedAt: fallbackRecord.updated_at || fallbackRecord.stored_at,
-          error:
-            "Steadfast rate limit exceeded. Displaying latest saved database record.",
-        };
-      }
+    if (isSteadfastFresh && isBdCourierFresh && dbRecord) {
+      const record = mapDbRowToSteadfastDeliveryRecord(
+        dbRecord,
+        "db",
+        dbBdCourier
+      );
+      deliveryRecordCache.set(cleanPhone, {
+        record,
+        expiresAt: Date.now() + RECORD_CACHE_TTL_MS,
+      });
 
       return {
-        success: false,
-        error:
-          "Steadfast rate limit exceeded. Please wait a moment before trying again.",
-        isRateLimited: true,
+        success: true,
+        data: record,
+        fromCache: true,
+        source: "db",
+        storedAt: record.updated_at || record.stored_at,
       };
     }
 
-    const data = await response.json();
-
-    if (!response.ok || data.status !== 200) {
-      if (dbRecord) {
-        const fallbackRecord: SteadfastDeliveryRecord = {
-          status: 200,
-          phone: dbRecord.phone,
-          delivery_ratio:
-            dbRecord.delivery_ratio != null ? Number(dbRecord.delivery_ratio) : null,
-          cancellation_ratio:
-            dbRecord.cancellation_ratio != null
-              ? Number(dbRecord.cancellation_ratio)
-              : null,
-          return_ratio:
-            dbRecord.return_ratio != null ? Number(dbRecord.return_ratio) : null,
-          volume_band: dbRecord.volume_band || null,
-          volume_range: dbRecord.volume_range || null,
-          delivered_count:
-            dbRecord.delivered_count != null ? Number(dbRecord.delivered_count) : null,
-          cancelled_count:
-            dbRecord.cancelled_count != null ? Number(dbRecord.cancelled_count) : null,
-          total_reports:
-            dbRecord.total_reports != null ? Number(dbRecord.total_reports) : 0,
-          fraud_categories: dbRecord.fraud_categories || {},
-          doubtful_reports: Boolean(dbRecord.doubtful_reports),
-          scoring_disabled: true,
-          fetchedAt: dbRecord.updated_at || dbRecord.stored_at,
-          stored_at: dbRecord.stored_at,
-          updated_at: dbRecord.updated_at,
-          source: "db_fallback",
-        };
-
-        return {
-          success: true,
-          data: fallbackRecord,
-          fromCache: true,
-          source: "db_fallback",
-          storedAt: fallbackRecord.updated_at || fallbackRecord.stored_at,
-        };
-      }
-
-      return {
-        success: false,
-        error: data.message || `Steadfast API error (${response.status})`,
-      };
-    }
+    // Fetch stale/missing providers in parallel (Steadfast + BD Courier together)
+    const [steadfastRes, bdCourierRes] = await Promise.all([
+      isSteadfastFresh
+        ? Promise.resolve<FetchSteadfastScoreResult | null>(null)
+        : fetchSteadfastFraudScore(cleanPhone),
+      isBdCourierFresh || !bdCourierActive
+        ? Promise.resolve<FetchBdCourierResult | null>(null)
+        : fetchBdCourierDeliveryRecord(cleanPhone, bdConfig),
+    ]);
 
     const nowIso = new Date().toISOString();
-    const record: SteadfastDeliveryRecord = {
-      status: 200,
-      phone: cleanPhone,
-      delivery_ratio:
-        typeof data.delivery_ratio === "number" ? data.delivery_ratio : null,
-      cancellation_ratio:
-        typeof data.cancellation_ratio === "number"
-          ? data.cancellation_ratio
-          : null,
-      return_ratio:
-        typeof data.return_ratio === "number"
-          ? data.return_ratio
-          : typeof data.cancellation_ratio === "number"
-          ? data.cancellation_ratio
-          : null,
-      volume_band: data.volume_band || null,
-      volume_range: data.volume_range || null,
-      delivered_count:
-        typeof data.delivered_count === "number" ? data.delivered_count : null,
-      cancelled_count:
-        typeof data.cancelled_count === "number" ? data.cancelled_count : null,
-      total_reports: typeof data.total_reports === "number" ? data.total_reports : 0,
-      fraud_categories: data.fraud_categories || {},
-      doubtful_reports: Boolean(data.doubtful_reports),
-      scoring_disabled: true,
-      fetchedAt: nowIso,
-      stored_at: dbRecord?.stored_at || nowIso,
-      updated_at: nowIso,
-      source: "api",
-    };
+    const steadfastLiveOk = steadfastRes?.status === "ok";
+    const bdLiveOk = bdCourierRes?.status === "ok";
+    const steadfastAttemptedAndFailed = steadfastRes?.status === "error";
+    const bdAttemptedAndFailed = bdCourierRes?.status === "error";
 
-    try {
-      const payloadToSave = {
-        phone: cleanPhone,
-        delivery_ratio: record.delivery_ratio,
-        cancellation_ratio: record.cancellation_ratio,
-        return_ratio: record.return_ratio,
-        volume_band: record.volume_band,
-        volume_range: record.volume_range,
-        delivered_count: record.delivered_count,
-        cancelled_count: record.cancelled_count,
-        total_reports: record.total_reports,
-        fraud_categories: record.fraud_categories,
-        doubtful_reports: record.doubtful_reports,
-        raw_response: data,
-        updated_at: nowIso,
-        ...(dbRecord ? {} : { stored_at: nowIso }),
+    if (
+      !steadfastLiveOk &&
+      !bdLiveOk &&
+      !dbRecord
+    ) {
+      const combinedErr =
+        (steadfastRes?.status === "error" ? steadfastRes.error : null) ||
+        (bdCourierRes?.status === "error" ? bdCourierRes.error : null) ||
+        "Failed to fetch courier delivery history.";
+      return {
+        success: false,
+        error: combinedErr,
+        isRateLimited: Boolean(
+          (steadfastRes?.status === "error" && steadfastRes.isRateLimited) ||
+            (bdCourierRes?.status === "error" && bdCourierRes.isRateLimited)
+        ),
       };
-
-      const { error: upsertErr } = await client
-        .from("customer_delivery_reports")
-        .upsert(payloadToSave, { onConflict: "phone" });
-
-      if (upsertErr) {
-        console.warn("Could not save delivery report to database:", upsertErr.message);
-      }
-    } catch (saveErr: any) {
-      console.warn(
-        "Failed persisting delivery report to DB:",
-        saveErr?.message || saveErr
-      );
     }
 
-    deliveryRecordCache.set(cleanPhone, {
-      record,
-      expiresAt: Date.now() + RECORD_CACHE_TTL_MS,
-    });
+    // Determine final Steadfast portion
+    const steadfastData = steadfastLiveOk ? steadfastRes.data : null;
+    const finalSource: "db" | "api" | "db_fallback" =
+      steadfastLiveOk || bdLiveOk
+        ? "api"
+        : steadfastAttemptedAndFailed || bdAttemptedAndFailed
+        ? "db_fallback"
+        : "db";
+
+    const finalBdCourier: BdCourierRecord | null = bdLiveOk
+      ? { ...bdCourierRes.record, source: "api" }
+      : dbBdCourier
+      ? {
+          ...dbBdCourier,
+          source: bdAttemptedAndFailed ? "db_fallback" : "db",
+          error:
+            bdAttemptedAndFailed && bdCourierRes.status === "error"
+              ? bdCourierRes.error
+              : null,
+        }
+      : bdAttemptedAndFailed && bdCourierRes.status === "error"
+      ? {
+          couriers: [],
+          summary: null,
+          reports: [],
+          source: "api",
+          error: bdCourierRes.error,
+        }
+      : null;
+
+    const record: SteadfastDeliveryRecord = steadfastData
+      ? {
+          status: 200,
+          phone: cleanPhone,
+          delivery_ratio:
+            typeof steadfastData.delivery_ratio === "number"
+              ? steadfastData.delivery_ratio
+              : null,
+          cancellation_ratio:
+            typeof steadfastData.cancellation_ratio === "number"
+              ? steadfastData.cancellation_ratio
+              : null,
+          return_ratio:
+            typeof steadfastData.return_ratio === "number"
+              ? steadfastData.return_ratio
+              : typeof steadfastData.cancellation_ratio === "number"
+              ? steadfastData.cancellation_ratio
+              : null,
+          volume_band: steadfastData.volume_band || null,
+          volume_range: steadfastData.volume_range || null,
+          delivered_count:
+            typeof steadfastData.delivered_count === "number"
+              ? steadfastData.delivered_count
+              : null,
+          cancelled_count:
+            typeof steadfastData.cancelled_count === "number"
+              ? steadfastData.cancelled_count
+              : null,
+          total_reports:
+            typeof steadfastData.total_reports === "number"
+              ? steadfastData.total_reports
+              : 0,
+          fraud_categories: steadfastData.fraud_categories || {},
+          doubtful_reports: Boolean(steadfastData.doubtful_reports),
+          scoring_disabled: true,
+          fetchedAt: nowIso,
+          stored_at: dbRecord?.stored_at || nowIso,
+          updated_at: nowIso,
+          source: finalSource,
+          bdcourier: finalBdCourier,
+          bdcourier_error:
+            bdAttemptedAndFailed && bdCourierRes.status === "error"
+              ? bdCourierRes.error
+              : null,
+        }
+      : dbRecord
+      ? {
+          ...mapDbRowToSteadfastDeliveryRecord(
+            dbRecord,
+            finalSource,
+            finalBdCourier
+          ),
+          fetchedAt: bdLiveOk ? nowIso : dbRecord.updated_at || dbRecord.stored_at,
+          steadfast_error:
+            steadfastAttemptedAndFailed && steadfastRes.status === "error"
+              ? steadfastRes.error
+              : null,
+          bdcourier_error:
+            bdAttemptedAndFailed && bdCourierRes.status === "error"
+              ? bdCourierRes.error
+              : null,
+        }
+      : {
+          status: 200,
+          phone: cleanPhone,
+          delivery_ratio: null,
+          cancellation_ratio: null,
+          return_ratio: null,
+          volume_band: null,
+          volume_range: null,
+          delivered_count: null,
+          cancelled_count: null,
+          total_reports: 0,
+          fraud_categories: {},
+          doubtful_reports: false,
+          scoring_disabled: true,
+          fetchedAt: nowIso,
+          stored_at: nowIso,
+          updated_at: nowIso,
+          source: finalSource,
+          bdcourier: finalBdCourier,
+          steadfast_error:
+            steadfastAttemptedAndFailed && steadfastRes.status === "error"
+              ? steadfastRes.error
+              : null,
+          bdcourier_error:
+            bdAttemptedAndFailed && bdCourierRes.status === "error"
+              ? bdCourierRes.error
+              : null,
+        };
+
+    if (steadfastLiveOk || bdLiveOk) {
+      try {
+        const payloadToSave: Record<string, any> = {
+          phone: cleanPhone,
+          ...(dbRecord ? {} : { stored_at: nowIso }),
+        };
+
+        if (steadfastData) {
+          payloadToSave.delivery_ratio = record.delivery_ratio;
+          payloadToSave.cancellation_ratio = record.cancellation_ratio;
+          payloadToSave.return_ratio = record.return_ratio;
+          payloadToSave.volume_band = record.volume_band;
+          payloadToSave.volume_range = record.volume_range;
+          payloadToSave.delivered_count = record.delivered_count;
+          payloadToSave.cancelled_count = record.cancelled_count;
+          payloadToSave.total_reports = record.total_reports;
+          payloadToSave.fraud_categories = record.fraud_categories;
+          payloadToSave.doubtful_reports = record.doubtful_reports;
+          payloadToSave.raw_response = steadfastData;
+          payloadToSave.updated_at = nowIso;
+        }
+
+        if (bdLiveOk && bdCourierRes.status === "ok") {
+          const bd = bdCourierRes.record;
+          payloadToSave.bdcourier_couriers = bd.couriers;
+          payloadToSave.bdcourier_summary = bd.summary;
+          payloadToSave.bdcourier_reports = bd.reports;
+          payloadToSave.bdcourier_total_parcel = bd.summary?.total_parcel ?? 0;
+          payloadToSave.bdcourier_success_parcel = bd.summary?.success_parcel ?? 0;
+          payloadToSave.bdcourier_cancelled_parcel =
+            bd.summary?.cancelled_parcel ?? 0;
+          payloadToSave.bdcourier_success_ratio = bd.summary?.success_ratio ?? 0;
+          payloadToSave.bdcourier_raw_response = bdCourierRes.raw ?? null;
+          payloadToSave.bdcourier_updated_at = nowIso;
+        }
+
+        const { error: upsertErr } = await client
+          .from("customer_delivery_reports")
+          .upsert(payloadToSave, { onConflict: "phone" });
+
+        if (upsertErr) {
+          console.warn(
+            "Could not save delivery report to database:",
+            upsertErr.message
+          );
+        }
+      } catch (saveErr: any) {
+        console.warn(
+          "Failed persisting delivery report to DB:",
+          saveErr?.message || saveErr
+        );
+      }
+    }
+
+    if (!steadfastAttemptedAndFailed && !bdAttemptedAndFailed) {
+      deliveryRecordCache.set(cleanPhone, {
+        record,
+        expiresAt: Date.now() + RECORD_CACHE_TTL_MS,
+      });
+    }
 
     return {
       success: true,
       data: record,
       fromCache: false,
-      source: "api",
-      storedAt: nowIso,
+      source: finalSource,
+      storedAt: record.updated_at || record.stored_at,
+      isRateLimited: Boolean(
+        (steadfastRes?.status === "error" && steadfastRes.isRateLimited) ||
+          (bdCourierRes?.status === "error" && bdCourierRes.isRateLimited)
+      ),
     };
   } catch (err: any) {
-    console.error("Error fetching Steadfast delivery record:", err);
+    console.error("Error fetching delivery record:", err);
     return {
       success: false,
       error:
         err.message ||
-        "Failed to connect to Steadfast delivery records service.",
+        "Failed to connect to courier delivery records service.",
     };
   }
 }
@@ -1188,37 +1315,15 @@ export async function batchGetSteadfastDeliveryRecordsInternal(
     const result: Record<string, SteadfastDeliveryRecord> = {};
 
     for (const row of data) {
-      const record: SteadfastDeliveryRecord = {
-        status: 200,
-        phone: row.phone,
-        delivery_ratio:
-          row.delivery_ratio != null ? Number(row.delivery_ratio) : null,
-        cancellation_ratio:
-          row.cancellation_ratio != null ? Number(row.cancellation_ratio) : null,
-        return_ratio:
-          row.return_ratio != null ? Number(row.return_ratio) : null,
-        volume_band: row.volume_band || null,
-        volume_range: row.volume_range || null,
-        delivered_count:
-          row.delivered_count != null ? Number(row.delivered_count) : null,
-        cancelled_count:
-          row.cancelled_count != null ? Number(row.cancelled_count) : null,
-        total_reports: row.total_reports != null ? Number(row.total_reports) : 0,
-        fraud_categories: row.fraud_categories || {},
-        doubtful_reports: Boolean(row.doubtful_reports),
-        scoring_disabled: true,
-        fetchedAt: row.updated_at || row.stored_at,
-        stored_at: row.stored_at,
-        updated_at: row.updated_at,
-        source: "db",
-      };
-
+      const record = mapDbRowToSteadfastDeliveryRecord(row, "db");
       result[row.phone] = record;
 
-      deliveryRecordCache.set(row.phone, {
-        record,
-        expiresAt: Date.now() + RECORD_CACHE_TTL_MS,
-      });
+      if (record.bdcourier != null) {
+        deliveryRecordCache.set(row.phone, {
+          record,
+          expiresAt: Date.now() + RECORD_CACHE_TTL_MS,
+        });
+      }
     }
 
     return result;

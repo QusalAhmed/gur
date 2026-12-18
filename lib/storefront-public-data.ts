@@ -15,6 +15,7 @@ export interface PublicLiveStockStatsResult {
 const SECRET_SETTING_KEYS = new Set([
   "notifications.brevo_api_key",
   "notifications.smsbangladesh_password",
+  "courier.bdcourier_api_key",
 ]);
 
 export function isSecretSettingKey(key: string): boolean {

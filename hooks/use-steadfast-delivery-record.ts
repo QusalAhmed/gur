@@ -52,9 +52,8 @@ export function useSteadfastDeliveryRecord(
     const res = await getSteadfastDeliveryRecordAction(cleanPhone, true);
     if (res.success && res.data) {
       queryClient.setQueryData(["steadfast", "delivery-record", cleanPhone], res.data);
-      await query.refetch();
     }
-  }, [cleanPhone, isValid, query, queryClient]);
+  }, [cleanPhone, isValid, queryClient]);
 
   const source = query.data?.source || (query.data?.stored_at ? "db" : "api");
   const storedAt = query.data?.updated_at || query.data?.stored_at || query.data?.fetchedAt;

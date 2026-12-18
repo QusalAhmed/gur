@@ -1,5 +1,6 @@
 import type { Order, OrderItem } from "@/types/order";
 import { getOrderEffectivePaid } from "@/lib/order-payment-utils";
+import type { BdCourierRecord } from "@/lib/bdcourier";
 
 /**
  * Normalizes a Bangladeshi phone number into standard 11 digits starting with 01
@@ -400,6 +401,9 @@ export interface SteadfastDeliveryRecord {
   stored_at?: string;
   updated_at?: string;
   source?: "db" | "api" | "db_fallback";
+  bdcourier?: BdCourierRecord | null;
+  steadfast_error?: string | null;
+  bdcourier_error?: string | null;
 }
 
 export interface GetSteadfastDeliveryRecordResponse {
@@ -422,11 +426,63 @@ export interface SteadfastRiskAssessment {
   recommendation: string;
 }
 
+export interface EffectiveDeliveryOverview {
+  deliveryRatio: number | null;
+  cancellationRatio: number | null;
+  totalReports: number;
+  hasBdCourierParcels: boolean;
+  bdSummary: NonNullable<BdCourierRecord["summary"]> | null;
+  steadfastRatio: number | null;
+}
+
 /**
- * Calculates risk level and UI styling based on Steadfast delivery ratio and merchant fraud reports.
+ * Resolves the headline delivery overview combining BD Courier (all couriers)
+ * with Steadfast's direct fraud-check score.
+ */
+export function getEffectiveDeliveryOverview(
+  record?: SteadfastDeliveryRecord | null
+): EffectiveDeliveryOverview {
+  const bdSummary = record?.bdcourier?.summary ?? null;
+  const hasBdCourierParcels = Boolean(bdSummary && bdSummary.total_parcel > 0);
+  const steadfastRatio =
+    record && typeof record.delivery_ratio === "number" ? record.delivery_ratio : null;
+
+  const deliveryRatio = hasBdCourierParcels
+    ? bdSummary!.success_ratio
+    : steadfastRatio;
+
+  const cancellationRatio = hasBdCourierParcels
+    ? Math.round((100 - bdSummary!.success_ratio) * 100) / 100
+    : record?.cancellation_ratio ??
+      (deliveryRatio !== null ? Math.round((100 - deliveryRatio) * 100) / 100 : null);
+
+  const bdReportsCount = record?.bdcourier?.reports?.length ?? 0;
+  const totalReports = Math.max(record?.total_reports || 0, bdReportsCount);
+
+  return {
+    deliveryRatio,
+    cancellationRatio,
+    totalReports,
+    hasBdCourierParcels,
+    bdSummary,
+    steadfastRatio,
+  };
+}
+
+/**
+ * Calculates risk level and UI styling based on combined multi-courier (BD Courier)
+ * and Steadfast delivery ratio + merchant fraud reports.
  */
 export function assessSteadfastDeliveryRisk(record?: SteadfastDeliveryRecord | null): SteadfastRiskAssessment {
-  if (!record || record.delivery_ratio === null) {
+  const {
+    deliveryRatio,
+    cancellationRatio,
+    totalReports,
+    hasBdCourierParcels,
+    bdSummary,
+  } = getEffectiveDeliveryOverview(record);
+
+  if (!record || deliveryRatio === null) {
     return {
       level: "unknown",
       badgeLabel: "New Buyer",
@@ -436,33 +492,35 @@ export function assessSteadfastDeliveryRisk(record?: SteadfastDeliveryRecord | n
     };
   }
 
-  const { delivery_ratio, cancellation_ratio, total_reports } = record;
+  const scopeNote = hasBdCourierParcels && bdSummary
+    ? ` across ${bdSummary.total_parcel} parcels`
+    : "";
 
-  if (total_reports >= 2 || (delivery_ratio !== null && delivery_ratio < 50)) {
+  if (totalReports >= 2 || deliveryRatio < 50) {
     return {
       level: "risk",
-      badgeLabel: `${delivery_ratio}% Delivered`,
+      badgeLabel: `${deliveryRatio}% Delivered`,
       badgeClass: "bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300 border-rose-200 dark:border-rose-900/60",
-      summary: `High cancellation/return rate (${cancellation_ratio ?? (100 - delivery_ratio)}%)${total_reports > 0 ? ` and ${total_reports} merchant fraud report(s)` : ""}.`,
+      summary: `High cancellation/return rate (${cancellationRatio ?? Math.round((100 - deliveryRatio) * 100) / 100}%${scopeNote})${totalReports > 0 ? ` and ${totalReports} merchant fraud report(s)` : ""}.`,
       recommendation: "High return probability! Request advance delivery fee payment before booking courier.",
     };
   }
 
-  if (total_reports === 1 || (delivery_ratio !== null && delivery_ratio < 80)) {
+  if (totalReports === 1 || deliveryRatio < 80) {
     return {
       level: "moderate",
-      badgeLabel: `${delivery_ratio}% Delivered`,
+      badgeLabel: `${deliveryRatio}% Delivered`,
       badgeClass: "bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300 border-amber-200 dark:border-amber-900/60",
-      summary: `Moderate delivery success rate (${delivery_ratio}% delivered)${total_reports > 0 ? `, 1 report filed` : ""}.`,
+      summary: `Moderate delivery success rate (${deliveryRatio}% delivered${scopeNote})${totalReports > 0 ? `, 1 report filed` : ""}.`,
       recommendation: "Call customer to verify order intent before dispatching parcel.",
     };
   }
 
   return {
     level: "safe",
-    badgeLabel: `${delivery_ratio}% Delivered`,
+    badgeLabel: `${deliveryRatio}% Delivered`,
     badgeClass: "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border-emerald-200 dark:border-emerald-900/60",
-    summary: `Reliable customer with ${delivery_ratio}% successful delivery history and 0 dispute reports.`,
+    summary: `Reliable customer with ${deliveryRatio}% successful delivery history${scopeNote} and 0 dispute reports.`,
     recommendation: "Safe to ship with standard Cash on Delivery.",
   };
 }

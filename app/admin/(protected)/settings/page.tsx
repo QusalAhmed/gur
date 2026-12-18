@@ -54,6 +54,11 @@ import {
 } from "@/actions/settings";
 import { testBrevoConnectionAction } from "@/actions/brevo";
 import { checkSmsBalanceAction, sendTestSmsAction } from "@/actions/sms";
+import {
+  checkBdCourierConnectionAction,
+  getBdCourierPlanAction,
+} from "@/actions/steadfast";
+import type { BdCourierPlanData } from "@/lib/bdcourier";
 import { SITE_SETTINGS_QUERY_KEY } from "@/hooks/use-site-settings";
 import { DEFAULT_MESSENGER_URL, normalizeMessengerUrl } from "@/lib/messenger";
 import { DEFAULT_IMO_URL, normalizeImoUrl } from "@/lib/imo";
@@ -99,6 +104,13 @@ export default function SettingsPage() {
   const [outsideDhakaFee, setOutsideDhakaFee] = React.useState(130);
   const [freeDeliveryEnabled, setFreeDeliveryEnabled] = React.useState(false);
   const [freeDeliveryThreshold, setFreeDeliveryThreshold] = React.useState(0);
+
+  // BD Courier Multi-Courier Delivery History State
+  const [bdCourierEnabled, setBdCourierEnabled] = React.useState(true);
+  const [bdCourierApiKey, setBdCourierApiKey] = React.useState("");
+  const [testingBdCourier, setTestingBdCourier] = React.useState(false);
+  const [bdCourierPlan, setBdCourierPlan] = React.useState<BdCourierPlanData | null>(null);
+  const [bdCourierConnected, setBdCourierConnected] = React.useState<boolean | null>(null);
 
   // Simulated Stock & Pre-Order Urgency State (Inngest)
   const [simulatedDemandEnabled, setSimulatedDemandEnabled] = React.useState(true);
@@ -278,6 +290,14 @@ export default function SettingsPage() {
         }
         if (data["shipping.free_delivery_threshold"] !== undefined) {
           setFreeDeliveryThreshold(Number(data["shipping.free_delivery_threshold"]) || 0);
+        }
+
+        // BD Courier Settings
+        if (typeof data["courier.bdcourier_enabled"] === "boolean") {
+          setBdCourierEnabled(data["courier.bdcourier_enabled"]);
+        }
+        if (data["courier.bdcourier_api_key"] !== undefined) {
+          setBdCourierApiKey(String(data["courier.bdcourier_api_key"]).replace(/^"|"$/g, ""));
         }
 
         // SMS & Notifications
@@ -467,6 +487,8 @@ export default function SettingsPage() {
         "shipping.outside_dhaka_fee": Math.max(0, Number(outsideDhakaFee) || 0),
         "shipping.free_delivery_enabled": freeDeliveryEnabled,
         "shipping.free_delivery_threshold": Math.max(0, Number(freeDeliveryThreshold) || 0),
+        "courier.bdcourier_enabled": bdCourierEnabled,
+        "courier.bdcourier_api_key": bdCourierApiKey.trim(),
         "inventory.low_stock_threshold_bulk": Number(lowStockBulk),
         "inventory.low_stock_threshold_retail": Number(lowStockRetail),
         "inventory.daily_production_kg": Number(dailyProductionKg) || 50,
@@ -623,6 +645,36 @@ export default function SettingsPage() {
       toast.error(err?.message || "Failed to send test SMS");
     } finally {
       setTestingSms(false);
+    }
+  };
+
+  const handleTestBdCourier = async () => {
+    setTestingBdCourier(true);
+    try {
+      const [connRes, planRes] = await Promise.all([
+        checkBdCourierConnectionAction(bdCourierApiKey),
+        getBdCourierPlanAction(bdCourierApiKey),
+      ]);
+
+      if (connRes.success) {
+        setBdCourierConnected(true);
+        if (planRes.success && planRes.data) {
+          setBdCourierPlan(planRes.data);
+          toast.success(
+            `BD Courier connected (${planRes.data.plan_name || "Active"})`
+          );
+        } else {
+          toast.success(connRes.message || "BD Courier API connection successful!");
+        }
+      } else {
+        setBdCourierConnected(false);
+        toast.error(connRes.error || "BD Courier connection failed.");
+      }
+    } catch (err: any) {
+      setBdCourierConnected(false);
+      toast.error(err?.message || "Failed to check BD Courier connection.");
+    } finally {
+      setTestingBdCourier(false);
     }
   };
 
@@ -1163,6 +1215,144 @@ export default function SettingsPage() {
                         Customer orders with product subtotal equal to or above this amount get free delivery.
                       </p>
                     </div>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* BD Courier Multi-Courier History API Card */}
+            <Card className="border-emerald-200/70">
+              <CardHeader>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <div className="p-2 bg-emerald-100 rounded-lg text-emerald-800">
+                      <Truck className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <CardTitle className="text-base flex items-center gap-2">
+                        BD Courier Multi-Courier Delivery History
+                        <Badge variant="outline" className="text-[10px] bg-emerald-100 text-emerald-800 border-emerald-300">
+                          Pathao • RedX • PaperFly • CarryBee • SteadFast
+                        </Badge>
+                      </CardTitle>
+                      <CardDescription>
+                        Fetches nationwide delivery ratios and fraud reports across all major couriers alongside Steadfast Direct checks
+                      </CardDescription>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {bdCourierConnected === true && (
+                      <Badge variant="secondary" className="text-xs px-2.5 py-1 bg-emerald-100 text-emerald-900 border border-emerald-300">
+                        <CheckCircle2 className="h-3 w-3 mr-1 inline" />
+                        Connected
+                      </Badge>
+                    )}
+                    {bdCourierConnected === false && (
+                      <Badge variant="secondary" className="text-xs px-2.5 py-1 bg-rose-100 text-rose-900 border border-rose-300">
+                        <AlertCircle className="h-3 w-3 mr-1 inline" />
+                        Failed
+                      </Badge>
+                    )}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={handleTestBdCourier}
+                      disabled={testingBdCourier || saving}
+                      className="text-xs h-8 gap-1.5 border-emerald-300 hover:bg-emerald-100/50"
+                    >
+                      <Key className="h-3.5 w-3.5 text-emerald-700" />
+                      {testingBdCourier ? "Checking..." : "Test Connection & Plan"}
+                    </Button>
+                  </div>
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div
+                  className={`flex items-start gap-3 p-3.5 rounded-lg border transition-colors ${
+                    bdCourierEnabled
+                      ? "bg-emerald-50/50 border-emerald-200 text-emerald-950"
+                      : "bg-muted/40 border-border text-muted-foreground"
+                  }`}
+                >
+                  <Checkbox
+                    id="bdcourier-enabled"
+                    checked={bdCourierEnabled}
+                    onCheckedChange={(checked) => setBdCourierEnabled(Boolean(checked))}
+                    className="mt-0.5 data-[state=checked]:bg-emerald-600 data-[state=checked]:border-emerald-600"
+                  />
+                  <div className="space-y-0.5">
+                    <label
+                      htmlFor="bdcourier-enabled"
+                      className="text-sm font-semibold cursor-pointer select-none"
+                    >
+                      Enable BD Courier Multi-Courier Lookup
+                    </label>
+                    <p className="text-xs text-muted-foreground">
+                      Automatically queries <code>api.bdcourier.com/courier-check</code> together with Steadfast and caches combined results in the database for 7 days.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2 items-start">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold flex items-center justify-between">
+                      <span>BD Courier Bearer API Key</span>
+                      <a
+                        href="https://app.courier.com.bd/api"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[11px] text-emerald-700 hover:underline flex items-center gap-0.5"
+                      >
+                        API Portal <ExternalLink className="h-2.5 w-2.5" />
+                      </a>
+                    </label>
+                    <SecretInput
+                      value={bdCourierApiKey}
+                      onChange={(e) => setBdCourierApiKey(e.target.value)}
+                      placeholder="Leave empty to use BD_COURIER_API_KEY from .env"
+                      className="font-mono text-xs"
+                    />
+                    <p className="text-[11px] text-muted-foreground">
+                      Optional override. Falls back to <code>BD_COURIER_API_KEY</code> in <code>.env</code>.
+                    </p>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold">Live Plan &amp; Quota Status</label>
+                    {bdCourierPlan ? (
+                      <div className="p-2.5 rounded-lg border bg-muted/30 text-xs space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold">
+                            {bdCourierPlan.plan_name || "Free / Unsubscribed"}
+                          </span>
+                          <Badge variant="outline" className="text-[10px]">
+                            {bdCourierPlan.status}
+                          </Badge>
+                        </div>
+                        <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground font-mono">
+                          <span>Calls: {bdCourierPlan.api_calls}</span>
+                          {bdCourierPlan.call_limit != null && (
+                            <span>Free Limit: {bdCourierPlan.call_limit}</span>
+                          )}
+                          {bdCourierPlan.remaining_free_calls != null && (
+                            <span>Rem Free: {bdCourierPlan.remaining_free_calls}</span>
+                          )}
+                          {bdCourierPlan.remaining_paid_calls != null && (
+                            <span>Rem Paid: {bdCourierPlan.remaining_paid_calls}</span>
+                          )}
+                        </div>
+                        {bdCourierPlan.expires_at && (
+                          <p className="text-[10px] text-muted-foreground">
+                            Expires: {bdCourierPlan.expires_at}
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="p-2.5 rounded-lg border bg-muted/20 text-[11px] text-muted-foreground">
+                        Click <strong>Test Connection &amp; Plan</strong> to verify your BD Courier key and view remaining API calls.
+                      </div>
+                    )}
                   </div>
                 </div>
               </CardContent>

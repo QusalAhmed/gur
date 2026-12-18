@@ -736,6 +736,15 @@ export type Database = {
       }
       customer_delivery_reports: {
         Row: {
+          bdcourier_cancelled_parcel: number | null
+          bdcourier_couriers: Json | null
+          bdcourier_raw_response: Json | null
+          bdcourier_reports: Json | null
+          bdcourier_success_parcel: number | null
+          bdcourier_success_ratio: number | null
+          bdcourier_summary: Json | null
+          bdcourier_total_parcel: number | null
+          bdcourier_updated_at: string | null
           cancellation_ratio: number | null
           cancelled_count: number | null
           delivered_count: number | null
@@ -752,6 +761,15 @@ export type Database = {
           volume_range: string | null
         }
         Insert: {
+          bdcourier_cancelled_parcel?: number | null
+          bdcourier_couriers?: Json | null
+          bdcourier_raw_response?: Json | null
+          bdcourier_reports?: Json | null
+          bdcourier_success_parcel?: number | null
+          bdcourier_success_ratio?: number | null
+          bdcourier_summary?: Json | null
+          bdcourier_total_parcel?: number | null
+          bdcourier_updated_at?: string | null
           cancellation_ratio?: number | null
           cancelled_count?: number | null
           delivered_count?: number | null
@@ -768,6 +786,15 @@ export type Database = {
           volume_range?: string | null
         }
         Update: {
+          bdcourier_cancelled_parcel?: number | null
+          bdcourier_couriers?: Json | null
+          bdcourier_raw_response?: Json | null
+          bdcourier_reports?: Json | null
+          bdcourier_success_parcel?: number | null
+          bdcourier_success_ratio?: number | null
+          bdcourier_summary?: Json | null
+          bdcourier_total_parcel?: number | null
+          bdcourier_updated_at?: string | null
           cancellation_ratio?: number | null
           cancelled_count?: number | null
           delivered_count?: number | null
