@@ -23,6 +23,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Input } from "@/components/ui/input";
+import { NO_AUTOFILL_PROPS } from "@/components/ui/secret-input";
 import {
   Select,
   SelectContent,
@@ -554,6 +555,7 @@ export default function StaffPage() {
                   <label className="text-xs font-semibold text-foreground">Email Address</label>
                   <Input
                     type="email"
+                    {...NO_AUTOFILL_PROPS}
                     value={editingStaff.email}
                     onChange={(e) =>
                       setEditingStaff((prev) => (prev ? { ...prev, email: e.target.value } : null))

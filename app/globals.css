@@ -850,3 +850,12 @@
 .gur-intro-tooltip .introjs-hidden {
   display: none !important;
 }
+
+/* Mask non-login secret inputs (API keys, tokens, gateway credentials) without type="password" */
+input[data-secret-masked="true"] {
+  -webkit-text-security: disc;
+}
+
+input[data-secret-masked="true"]::placeholder {
+  -webkit-text-security: none;
+}

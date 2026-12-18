@@ -25,6 +25,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { NO_AUTOFILL_PROPS, SecretInput } from "@/components/ui/secret-input";
 import {
   ResponsiveDialog as Dialog,
   ResponsiveDialogContent as DialogContent,
@@ -271,6 +272,7 @@ export function MetaCatalogManager({
                     Meta Catalog ID
                   </label>
                   <Input
+                    {...NO_AUTOFILL_PROPS}
                     placeholder="e.g. 102938475610293"
                     value={customCatalogId}
                     onChange={(e) => setCustomCatalogId(e.target.value)}
@@ -285,8 +287,7 @@ export function MetaCatalogManager({
                   <label className="text-xs font-medium text-foreground block mb-1">
                     Custom Access Token (Optional)
                   </label>
-                  <Input
-                    type="password"
+                  <SecretInput
                     placeholder="Defaults to FACEBOOK_CAPI_ACCESS_TOKEN"
                     value={customToken}
                     onChange={(e) => setCustomToken(e.target.value)}

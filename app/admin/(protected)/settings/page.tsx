@@ -26,6 +26,7 @@ import {
 import { ImageUploader } from "@/components/ui/image-uploader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NO_AUTOFILL_PROPS, SecretInput } from "@/components/ui/secret-input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -903,6 +904,7 @@ export default function SettingsPage() {
                     <label className="text-xs font-semibold">Official Invoicing Email</label>
                     <Input
                       type="email"
+                      {...NO_AUTOFILL_PROPS}
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="billing@molassesstore.com"
@@ -1442,6 +1444,7 @@ export default function SettingsPage() {
                       <span className="text-[10px] text-muted-foreground font-normal">Comma-separated</span>
                     </label>
                     <Input
+                      {...NO_AUTOFILL_PROPS}
                       value={brevoAdminEmail}
                       onChange={(e) => setBrevoAdminEmail(e.target.value)}
                       placeholder="e.g. admin@molassesstore.com, owner@example.com"
@@ -1464,8 +1467,7 @@ export default function SettingsPage() {
                         Get Key <ExternalLink className="h-2.5 w-2.5" />
                       </a>
                     </label>
-                    <Input
-                      type="password"
+                    <SecretInput
                       value={brevoApiKey}
                       onChange={(e) => setBrevoApiKey(e.target.value)}
                       placeholder="xkeysib-... (or leave empty if configured in .env)"
@@ -1481,6 +1483,7 @@ export default function SettingsPage() {
                   <div className="space-y-1.5">
                     <label className="text-xs font-semibold">Verified Sender Email</label>
                     <Input
+                      {...NO_AUTOFILL_PROPS}
                       value={brevoSenderEmail}
                       onChange={(e) => setBrevoSenderEmail(e.target.value)}
                       placeholder="e.g. notifications@yourdomain.com"
@@ -1610,6 +1613,7 @@ export default function SettingsPage() {
                   <div className="space-y-1.5">
                     <label className="text-xs font-semibold">SMSBangladesh Username</label>
                     <Input
+                      {...NO_AUTOFILL_PROPS}
                       value={smsUser}
                       onChange={(e) => setSmsUser(e.target.value)}
                       placeholder="Your SMSBangladesh username"
@@ -1624,8 +1628,7 @@ export default function SettingsPage() {
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div className="space-y-1.5">
                     <label className="text-xs font-semibold">SMSBangladesh Password</label>
-                    <Input
-                      type="password"
+                    <SecretInput
                       value={smsPassword}
                       onChange={(e) => setSmsPassword(e.target.value)}
                       placeholder="••••••••••••"
