@@ -10,7 +10,11 @@ import {
   HeartHandshake,
   Clock,
 } from "lucide-react";
-import { StorefrontLang, STOREFRONT_TEXT } from "@/lib/storefront-i18n";
+import {
+  DEFAULT_STORE_NAME_BN,
+  StorefrontLang,
+  STOREFRONT_TEXT,
+} from "@/lib/storefront-i18n";
 import { RollingNumber } from "@/components/storefront/rolling-number";
 import { imageKitLoader, isImageKitUrl } from "@/lib/imagekit/loader";
 import { ViewProductsButton } from "./view-products-button";
@@ -19,6 +23,7 @@ interface IntroSectionProps {
   lang?: StorefrontLang;
   hotline?: string;
   storeName?: string;
+  storeNameBn?: string;
   storeSubtitle?: string;
   logoUrl?: string;
   preloadLogo?: boolean;
@@ -32,6 +37,7 @@ interface IntroSectionProps {
 export function IntroSection({
   lang = "bn",
   storeName,
+  storeNameBn,
   storeSubtitle,
   logoUrl,
   preloadLogo,
@@ -42,7 +48,7 @@ export function IntroSection({
   onScrollToContact,
 }: IntroSectionProps) {
   const t = STOREFRONT_TEXT[lang];
-  const displayName = storeName || t.introHeroTitle;
+  const displayName = storeNameBn || storeName || DEFAULT_STORE_NAME_BN;
   const displaySubtitle = storeSubtitle || t.introHeroSubtitle;
   const shouldPreloadLogo = preloadLogo ?? isStandaloneSection;
 
@@ -137,7 +143,7 @@ export function IntroSection({
           </div>
         )}
 
-        <h1 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-bold text-stone-900 dark:text-stone-100 tracking-tight leading-tight">
+        <h1 className="font-bangla text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-bold text-stone-900 dark:text-stone-100 tracking-normal leading-snug">
           {displayName}
         </h1>
 

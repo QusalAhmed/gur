@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { formatStorePrice, STOREFRONT_TEXT, toBnNumber, formatStoreItemUnit } from "@/lib/storefront-i18n";
+import {
+  DEFAULT_STORE_NAME_BN,
+  formatStorePrice,
+  STOREFRONT_TEXT,
+  toBnNumber,
+  formatStoreItemUnit,
+} from "@/lib/storefront-i18n";
 
 describe("Storefront i18n number formatting", () => {
   it("formats dynamic prices in English digits with standard comma grouping in both bn and en modes", () => {
@@ -23,6 +29,11 @@ describe("Storefront i18n number formatting", () => {
   it("keeps toBnNumber working for Bengali date formatting", () => {
     expect(toBnNumber(12)).toBe("১২");
     expect(toBnNumber(2026)).toBe("২০২৬");
+  });
+
+  it("uses the Bangla brand name fallback in Bengali storefront text", () => {
+    expect(DEFAULT_STORE_NAME_BN).toBe("খেজুরের খাঁটি গুড়");
+    expect(STOREFRONT_TEXT.bn.storeName).toBe("খেজুরের খাঁটি গুড়");
   });
 
   it("formats unit price based on weight and labels combos appropriately", () => {

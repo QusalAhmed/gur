@@ -5,6 +5,7 @@ import { resolveCdnImageUrl } from "@/lib/imagekit/url";
 import { getSiteUrl, normalizeSiteUrl } from "@/lib/site-url";
 import { resolveClarityProjectId } from "@/lib/clarity";
 import type { StorefrontProduct } from "@/components/storefront/product-card";
+import { DEFAULT_STORE_NAME_BN } from "@/lib/storefront-i18n";
 
 export type SeoBusinessType =
   | "Store"
@@ -50,7 +51,6 @@ export interface ResolvedSeoSettings {
   isFallback?: boolean;
 }
 
-const DEFAULT_STORE_NAME_BN = "গ্রামায়ন";
 const DEFAULT_STORE_NAME_EN = "Gramayon";
 const DEFAULT_STORE_SUBTITLE =
   "আমার নিজের বাসায় তৈরী গুড়, গলাকাটা দাম মুক্ত";

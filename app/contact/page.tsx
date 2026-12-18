@@ -19,6 +19,7 @@ import { PhoneHelpForm } from "@/components/storefront/phone-help-form";
 import { CopyPhoneButton } from "@/components/storefront/copy-phone-button";
 import { ContactChannelLink } from "@/components/storefront/contact-channel-link";
 import { getStorefrontProductsAction } from "@/actions/storefront-products";
+import { DEFAULT_STORE_NAME_BN } from "@/lib/storefront-i18n";
 import { resolveStorefrontMessengerBaseUrl } from "@/lib/messenger";
 import { resolveStorefrontImoUrl } from "@/lib/imo";
 import {
@@ -50,6 +51,7 @@ export default async function ContactPage() {
     getStorefrontProductsAction().catch(() => ({
       hotline: "",
       storeName: "",
+      storeNameBn: "",
       storeSubtitle: "",
       logoUrl: "",
       messengerUrl: undefined as string | undefined,
@@ -59,7 +61,7 @@ export default async function ContactPage() {
   ]);
 
   const hotline = storefrontData.hotline || seo.supportPhone || "01843557389";
-  const storeName = storefrontData.storeName || seo.storeNameEn || seo.storeName || "Gramayon";
+  const storeName = storefrontData.storeNameBn || seo.storeNameBn || DEFAULT_STORE_NAME_BN;
   const logoUrl = storefrontData.logoUrl || seo.logoUrl || "";
   const messengerBaseUrl = resolveStorefrontMessengerBaseUrl(storefrontData.messengerUrl);
   const imoBaseUrl = resolveStorefrontImoUrl(storefrontData.imoUrl);

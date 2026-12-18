@@ -4,6 +4,7 @@ import { Home, ShoppingBag, PhoneCall, Sparkles, ShieldCheck, HelpCircle } from 
 import { StoreHeader } from "@/components/storefront/store-header";
 import { getStorefrontProductsAction } from "@/actions/storefront-products";
 import { getCachedSeoSettings } from "@/lib/seo-settings";
+import { DEFAULT_STORE_NAME_BN } from "@/lib/storefront-i18n";
 
 export default async function NotFound() {
   const [seo, storefrontData] = await Promise.all([
@@ -11,7 +12,7 @@ export default async function NotFound() {
     getStorefrontProductsAction().catch(() => null),
   ]);
 
-  const storeName = storefrontData?.storeName || seo?.storeName || "গ্রামায়ন (Gramayon)";
+  const storeName = storefrontData?.storeNameBn || seo?.storeNameBn || DEFAULT_STORE_NAME_BN;
   const hotline = storefrontData?.hotline || seo?.supportPhone || "01843557389";
   const logoUrl = storefrontData?.logoUrl || seo?.logoUrl;
 

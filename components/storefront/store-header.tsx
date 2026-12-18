@@ -13,6 +13,7 @@ import { CartSheet } from "./cart-sheet";
 import { trackContact } from "@/lib/facebook-pixel";
 
 import { imageKitLoader, isImageKitUrl } from "@/lib/imagekit/loader";
+import { DEFAULT_STORE_NAME_BN } from "@/lib/storefront-i18n";
 
 interface StoreHeaderProps {
   storeName?: string;
@@ -24,7 +25,7 @@ interface StoreHeaderProps {
 const emptySubscribe = () => () => {};
 
 export function StoreHeader({
-  storeName = "Gramayon",
+  storeName = DEFAULT_STORE_NAME_BN,
   logoUrl,
   hotline = "01843557389",
   showBackToHome = true,
@@ -68,7 +69,7 @@ export function StoreHeader({
               />
             </div>
             <div className="min-w-0">
-              <span className="text-sm sm:text-base font-bold text-stone-900 dark:text-stone-100 tracking-tight block leading-tight truncate">
+              <span className="font-bangla text-sm sm:text-base font-bold text-stone-900 dark:text-stone-100 tracking-normal block leading-tight truncate">
                 {storeName}
               </span>
               <span className="text-[10px] text-stone-500 dark:text-stone-400 font-medium block leading-tight">

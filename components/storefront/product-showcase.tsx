@@ -3,7 +3,12 @@
 import React, { useState, useRef, useEffect, useSyncExternalStore } from "react";
 import Image from "next/image";
 import { Phone, Globe, ShoppingBag, ShoppingCart, Package, ChevronDown } from "lucide-react";
-import { StorefrontLang, STOREFRONT_TEXT, formatStorePrice } from "@/lib/storefront-i18n";
+import {
+  DEFAULT_STORE_NAME_BN,
+  StorefrontLang,
+  STOREFRONT_TEXT,
+  formatStorePrice,
+} from "@/lib/storefront-i18n";
 import { ProductCard, StorefrontProduct } from "./product-card";
 import { ProductCardSkeleton } from "./product-card-skeleton";
 import dynamic from "next/dynamic";
@@ -85,6 +90,7 @@ interface ProductShowcaseProps {
   products: StorefrontProduct[];
   defaultHotline?: string;
   storeName?: string;
+  storeNameBn?: string;
   storeSubtitle?: string;
   logoUrl?: string;
   messengerUrl?: string;
@@ -101,6 +107,7 @@ export function ProductShowcase({
   products,
   defaultHotline = "01843557389",
   storeName,
+  storeNameBn,
   storeSubtitle,
   logoUrl,
   messengerUrl,
@@ -184,7 +191,7 @@ export function ProductShowcase({
   }, [shouldLoadCheckout, activeSectionIndex, checkoutSectionIndex]);
 
   const t = STOREFRONT_TEXT[lang];
-  const displayStoreName = storeName || t.storeName;
+  const displayStoreName = storeNameBn || DEFAULT_STORE_NAME_BN;
   const rawHotlineDigits = defaultHotline.replace(/[^0-9]/g, "");
 
   const { isTourActive, isTourActiveRef } = useStorefrontIntro({
@@ -536,7 +543,7 @@ export function ProductShowcase({
             </div>
           )}
           <div className="min-w-0">
-            <h1 className="text-sm sm:text-base md:text-lg font-bold text-stone-900 dark:text-stone-100 tracking-tight leading-tight truncate">
+            <h1 className="font-bangla text-sm sm:text-base md:text-lg font-bold text-stone-900 dark:text-stone-100 tracking-normal leading-tight truncate">
               {displayStoreName}
             </h1>
             <p className="text-xs sm:text-sm text-stone-500 dark:text-stone-400 font-normal hidden md:block truncate">
@@ -754,6 +761,7 @@ export function ProductShowcase({
           <IntroSection
             lang={lang}
             storeName={displayStoreName}
+            storeNameBn={displayStoreName}
             storeSubtitle={storeSubtitle}
             logoUrl={logoUrl}
             preloadLogo={!autoScrollToProduct && !featuredIdentifier}

@@ -10,6 +10,7 @@ import type { PublicLiveStockStatsResult } from "@/lib/storefront-public-data";
 import { getCachedPublicLiveStockStats } from "@/lib/storefront-cache";
 import { DEFAULT_MESSENGER_URL, sanitizeMessengerUrl } from "@/lib/messenger";
 import { DEFAULT_IMO_URL, sanitizeImoUrl } from "@/lib/imo";
+import { DEFAULT_STORE_NAME_BN } from "@/lib/storefront-i18n";
 
 const tracer = trace.getTracer("gramayon");
 
@@ -19,6 +20,7 @@ export interface StorefrontDataResult {
   products: StorefrontProduct[];
   hotline: string;
   storeName: string;
+  storeNameBn: string;
   storeSubtitle: string;
   logoUrl?: string;
   messengerUrl?: string;
@@ -48,6 +50,7 @@ export async function getStorefrontProductsAction(): Promise<StorefrontDataResul
 
   let hotline = "01843557389";
   let storeName = "Gramayon";
+  let storeNameBn: string = DEFAULT_STORE_NAME_BN;
   let storeSubtitle = "আমার নিজের বাসায় তৈরী গুড়, গলাকাটা দাম মুক্ত";
   let logoUrl: string | undefined = undefined;
   let messengerUrl =
@@ -109,6 +112,7 @@ export async function getStorefrontProductsAction(): Promise<StorefrontDataResul
       }
       if (nameEn) storeName = nameEn;
       else if (nameBn) storeName = nameBn;
+      if (nameBn) storeNameBn = nameBn;
       if (!logoUrl && faviconUrl) logoUrl = faviconUrl;
     }
   } catch (err) {
@@ -306,6 +310,7 @@ export async function getStorefrontProductsAction(): Promise<StorefrontDataResul
         products: realProducts,
         hotline,
         storeName,
+        storeNameBn,
         storeSubtitle,
         logoUrl,
         messengerUrl,

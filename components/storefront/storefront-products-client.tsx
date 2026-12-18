@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useStorefrontProducts } from "@/hooks/use-storefront-products";
 import type { StorefrontDataResult } from "@/actions/storefront-products";
 import type { PublicApprovedReviewsResult } from "@/lib/storefront-reviews";
+import { DEFAULT_STORE_NAME_BN } from "@/lib/storefront-i18n";
 import { ProductShowcase } from "./product-showcase";
 import { ProductPixelTracker } from "./product-pixel-tracker";
 
@@ -78,6 +79,7 @@ export function StorefrontProductsClient({
         products={orderedProducts}
         defaultHotline={data?.hotline ?? "01843557389"}
         storeName={data?.storeName ?? "Gramayon"}
+        storeNameBn={data?.storeNameBn ?? DEFAULT_STORE_NAME_BN}
         storeSubtitle={data?.storeSubtitle}
         logoUrl={data?.logoUrl || "/admin-icon/icon-192.png"}
         messengerUrl={data?.messengerUrl}

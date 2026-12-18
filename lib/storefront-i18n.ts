@@ -1,5 +1,7 @@
 export type StorefrontLang = "bn" | "en";
 
+export const DEFAULT_STORE_NAME_BN = "খেজুরের খাঁটি গুড়";
+
 const BN_DIGITS = ["০", "১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯"];
 
 export function toBnNumber(num: number | string): string {
@@ -104,7 +106,7 @@ export function formatStoreItemUnit(item: UnitItemLike, lang: StorefrontLang = "
 
 export const STOREFRONT_TEXT = {
   bn: {
-    storeName: "Gramayon",
+    storeName: DEFAULT_STORE_NAME_BN,
     storeSubtitle: "আমার নিজের বাসায় তৈরী গুড়, গলাকাটা দাম মুক্ত",
     hotlineLabel: "সরাসরি ফোন করুন",
     hotlineNumber: "01712-345678",

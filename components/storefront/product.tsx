@@ -8,6 +8,7 @@ import {
 import { getCachedApprovedReviews } from "@/lib/storefront-cache";
 import type { PublicApprovedReviewsResult } from "@/lib/storefront-reviews";
 import { STOREFRONT_PRODUCTS_QUERY_KEY } from "@/lib/storefront-query";
+import { DEFAULT_STORE_NAME_BN } from "@/lib/storefront-i18n";
 import { StorefrontProductsClient } from "./storefront-products-client";
 import { ProductShowcase } from "./product-showcase";
 
@@ -28,6 +29,7 @@ export function ProductLoading({
       products={[]}
       defaultHotline="01843557389"
       storeName="Gramayon"
+      storeNameBn={DEFAULT_STORE_NAME_BN}
       logoUrl="/admin-icon/icon-192.png"
       isLoading={true}
       autoScrollToProduct={autoScrollToProduct}

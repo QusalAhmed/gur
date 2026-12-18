@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { StoreHeader } from "@/components/storefront/store-header";
 import { getStorefrontProductsAction } from "@/actions/storefront-products";
+import { DEFAULT_STORE_NAME_BN } from "@/lib/storefront-i18n";
 import {
   buildBreadcrumbJsonLd,
   buildPageSeoMetadata,
@@ -44,6 +45,7 @@ export default async function PrivacyPolicyPage() {
     getStorefrontProductsAction().catch(() => ({
       hotline: "",
       storeName: "",
+      storeNameBn: "",
       storeSubtitle: "",
       logoUrl: "",
       products: [],
@@ -51,7 +53,7 @@ export default async function PrivacyPolicyPage() {
   ]);
 
   const hotline = storefrontData.hotline || seo.supportPhone || "01843557389";
-  const storeName = storefrontData.storeName || seo.storeNameEn || seo.storeName || "Gramayon";
+  const storeName = storefrontData.storeNameBn || seo.storeNameBn || DEFAULT_STORE_NAME_BN;
   const logoUrl = storefrontData.logoUrl || seo.logoUrl || "";
   const rawPhone = hotline.replace(/[^0-9]/g, "");
   const breadcrumbJsonLd = buildBreadcrumbJsonLd(seo.siteUrl, [
