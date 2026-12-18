@@ -30,7 +30,7 @@ export interface ParcelTrackingData {
   paymentStatus: string;
   paymentMethod: string;
   subtotal: number;
-  shippingTotal: number;
+  shippingTotal: number | null;
   grandTotal: number;
   advancePaid: number;
   amountPaid: number;

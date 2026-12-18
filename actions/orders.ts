@@ -582,7 +582,7 @@ function attachOtherOrdersFromSiblingRows(
       channel: "web",
       subtotal: Number(row.grand_total) || 0,
       discount_total: 0,
-      shipping_total: 0,
+      shipping_total: null,
       grand_total: Number(row.grand_total) || 0,
       amount_paid: Number(row.amount_paid) || 0,
       currency: "BDT",
@@ -1729,7 +1729,9 @@ async function updateOrderStatusWithSession(
       cancelReason,
       orderDivision,
       orderDistrict,
-      orderPostalCode
+      orderPostalCode,
+      resolvedOrder.shipping_total,
+      resolvedOrder.channel
     );
 
     if (!val.valid) {
@@ -2155,9 +2157,13 @@ export async function createAdminOrderAction(savedOrder: Order): Promise<Order> 
         0),
     0
   );
-  const shippingTotal = Number(savedOrder.shipping_total) || 0;
+  const rawShipping = savedOrder.shipping_total;
+  const shippingTotal: number | null =
+    rawShipping === null || rawShipping === undefined || Number.isNaN(Number(rawShipping))
+      ? null
+      : Math.max(0, Number(rawShipping));
   const discountTotal = Number(savedOrder.discount_total) || 0;
-  const grandTotal = Math.max(0, subtotal - discountTotal + shippingTotal);
+  const grandTotal = Math.max(0, subtotal - discountTotal + (shippingTotal ?? 0));
   const isDelivered = isOrderDeliveredStatus(savedOrder.status);
   const dbStatus =
     savedOrder.status === "partially_delivered"
@@ -2249,25 +2255,30 @@ export async function createAdminOrderAction(savedOrder: Order): Promise<Order> 
   }
 
   let resolvedShippingMethodId: string | null = null;
-  const isPickup =
-    (savedOrder.address?.address_line || "").toLowerCase().includes("pickup") ||
-    shippingTotal === 0;
+  const addressMentionsPickup = (savedOrder.address?.address_line || "")
+    .toLowerCase()
+    .includes("pickup");
+  const shouldResolveShippingMethod =
+    addressMentionsPickup || shippingTotal !== null;
 
-  try {
-    const { data: methods } = await client
-      .from("shipping_methods")
-      .select("id, code, is_pickup")
-      .eq("is_active", true);
+  if (shouldResolveShippingMethod) {
+    const isPickup = addressMentionsPickup || shippingTotal === 0;
+    try {
+      const { data: methods } = await client
+        .from("shipping_methods")
+        .select("id, code, is_pickup")
+        .eq("is_active", true);
 
-    if (methods && methods.length > 0) {
-      const matched =
-        methods.find((m) => m.is_pickup === isPickup) ||
-        methods.find((m) => !m.is_pickup) ||
-        methods[0];
-      resolvedShippingMethodId = matched?.id || null;
+      if (methods && methods.length > 0) {
+        const matched =
+          methods.find((m) => m.is_pickup === isPickup) ||
+          methods.find((m) => !m.is_pickup) ||
+          methods[0];
+        resolvedShippingMethodId = matched?.id || null;
+      }
+    } catch (mErr) {
+      console.warn("Could not look up shipping method:", mErr);
     }
-  } catch (mErr) {
-    console.warn("Could not look up shipping method:", mErr);
   }
 
   const resolvedItemsPlan = await resolveOrderItemsWithWeightsInternal(
@@ -2646,7 +2657,7 @@ export async function addOrderNoteAction(
       channel: "web",
       subtotal: 0,
       discount_total: 0,
-      shipping_total: 0,
+      shipping_total: null,
       grand_total: 0,
       advance_paid: 0,
       amount_paid: 0,
@@ -3057,7 +3068,7 @@ export async function recordOrderPaymentAction(
       channel: "web",
       subtotal: 0,
       discount_total: 0,
-      shipping_total: 0,
+      shipping_total: null,
       grand_total: 0,
       advance_paid: 0,
       amount_paid: 0,

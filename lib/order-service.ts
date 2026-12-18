@@ -336,12 +336,16 @@ export async function persistOrderUpdateInternal(
   );
   const subtotal =
     updatedOrder.subtotal !== undefined ? Number(updatedOrder.subtotal) : calculatedSubtotal;
-  const shippingTotal = Number(updatedOrder.shipping_total) || 0;
+  const rawShipping = updatedOrder.shipping_total;
+  const shippingTotal: number | null =
+    rawShipping === null || rawShipping === undefined || Number.isNaN(Number(rawShipping))
+      ? null
+      : Math.max(0, Number(rawShipping));
   const discountTotal = Number(updatedOrder.discount_total) || 0;
   const grandTotal =
     updatedOrder.grand_total !== undefined
       ? Number(updatedOrder.grand_total)
-      : Math.max(0, subtotal - discountTotal + shippingTotal);
+      : Math.max(0, subtotal - discountTotal + (shippingTotal ?? 0));
 
   const seenSaveKeys = new Set<string>();
   const deduplicatedNotes = (updatedOrder.notes || []).filter((n) => {

@@ -588,7 +588,7 @@ export function OrderFormDialog({
       fulfillment: (mode === "edit" ? (order?.fulfillment || "unfulfilled") : "unfulfilled") as Order["fulfillment"],
       shipping_total:
         mode === "edit"
-          ? (order?.shipping_total ?? 0)
+          ? (order?.shipping_total ?? ("" as any))
           : ("" as any),
       discount_total: mode === "edit" ? (order?.discount_total ?? 0) : 0,
       advance_paid: mode === "edit" ? getOrderAdvancePaid(order || {}) : 0,
@@ -645,9 +645,14 @@ export function OrderFormDialog({
       setIsSubmitting(true);
       try {
         const subtotal = valid.items.reduce((sum, item) => sum + item.line_total, 0);
-        const shipping_total = Number(valid.shipping_total) || 0;
+        const shipping_total: number | null =
+          valid.shipping_total === undefined ||
+          valid.shipping_total === null ||
+          Number.isNaN(Number(valid.shipping_total))
+            ? null
+            : Math.max(0, Number(valid.shipping_total));
         const discount_total = Number(valid.discount_total) || 0;
-        const grand_total = Math.max(0, subtotal - discount_total + shipping_total);
+        const grand_total = Math.max(0, subtotal - discount_total + (shipping_total ?? 0));
         const nowStr = new Date().toISOString();
 
         const normalizedItems: OrderItem[] = valid.items.map((it) => {
@@ -1053,7 +1058,7 @@ export function OrderFormDialog({
           status: order.status || "confirmed",
           payment: order.payment || "unpaid",
           fulfillment: order.fulfillment || "unfulfilled",
-          shipping_total: order.shipping_total ?? 0,
+          shipping_total: order.shipping_total ?? ("" as any),
           discount_total: order.discount_total ?? 0,
           advance_paid: getOrderAdvancePaid(order),
           amount_paid: getOrderAmountPaidAfterDelivery(order),
@@ -1282,7 +1287,7 @@ export function OrderFormDialog({
         status: (state.values.status || (mode === "edit" ? "confirmed" : (defaultStatus || "pending"))) as Order["status"],
         payment: (state.values.payment || "unpaid") as Order["payment"],
         items: (state.values.items || []) as OrderItem[],
-        shipping_total: (state.values.shipping_total ?? 0) as number,
+        shipping_total: (state.values.shipping_total ?? "") as number | "",
         discount_total: (state.values.discount_total ?? 0) as number,
         advance_paid: (state.values.advance_paid ?? 0) as number,
         amount_paid: (state.values.amount_paid ?? 0) as number,
@@ -1295,7 +1300,7 @@ export function OrderFormDialog({
       createShallowSelector((state: any) => ({
         status: (state.values.status || (mode === "edit" ? "confirmed" : (defaultStatus || "pending"))) as Order["status"],
         items: (state.values.items || []) as OrderItem[],
-        shipping_total: (state.values.shipping_total ?? 0) as number,
+        shipping_total: (state.values.shipping_total ?? "") as number | "",
         discount_total: (state.values.discount_total ?? 0) as number,
         payment: (state.values.payment || "unpaid") as Order["payment"],
         advance_paid: (state.values.advance_paid ?? 0) as number,
@@ -1308,7 +1313,7 @@ export function OrderFormDialog({
     () =>
       createShallowSelector((state: any) => ({
         items: (state.values.items || []) as OrderItem[],
-        shipping_total: (state.values.shipping_total ?? 0) as number,
+        shipping_total: (state.values.shipping_total ?? "") as number | "",
         discount_total: (state.values.discount_total ?? 0) as number,
       })),
     []
@@ -2618,8 +2623,9 @@ export function OrderFormDialog({
                         <Select
                           value={field.state.value || ""}
                           onValueChange={(val) => {
-                            field.handleChange(val as Order["channel"]);
-                            if (val === "web") {
+                            const nextVal = val === "__none__" ? "" : (val || "");
+                            field.handleChange(nextVal as Order["channel"]);
+                            if (nextVal === "web") {
                               setMatchedInquiry(null);
                               setRefCodeInput("");
                             }
@@ -2629,6 +2635,9 @@ export function OrderFormDialog({
                             <SelectValue placeholder="-- Select Channel --" />
                           </SelectTrigger>
                           <SelectContent className="z-[70]">
+                            <SelectItem value="__none__" className="text-muted-foreground italic">
+                              -- Leave Blank --
+                            </SelectItem>
                             <SelectItem value="phone">Phone Call</SelectItem>
                             <SelectItem value="whatsapp">WhatsApp</SelectItem>
                             <SelectItem value="walk_in">Walk-in Depot</SelectItem>
@@ -4279,7 +4288,12 @@ export function OrderFormDialog({
                           items,
                           availableCatalogProducts
                         );
-                        const shipping = Number(shipping_total) || 0;
+                        const hasShipping =
+                          shipping_total !== "" &&
+                          shipping_total !== null &&
+                          shipping_total !== undefined &&
+                          !Number.isNaN(Number(shipping_total));
+                        const shipping = hasShipping ? Number(shipping_total) : 0;
                         const discount = Number(discount_total) || 0;
                         const grandTotal = Math.max(0, subtotal - discount + shipping);
                         const isDelivered = isOrderDeliveredStatus(status);
@@ -4296,7 +4310,11 @@ export function OrderFormDialog({
                             </div>
                             <div className="flex justify-between text-muted-foreground">
                               <span>Delivery Charge</span>
-                              <span className="font-mono font-medium text-foreground">+ ৳ {shipping.toLocaleString()}</span>
+                              {hasShipping ? (
+                                <span className="font-mono font-medium text-foreground">+ ৳ {shipping.toLocaleString()}</span>
+                              ) : (
+                                <span className="text-muted-foreground italic">Not set</span>
+                              )}
                             </div>
                             {discount > 0 && (
                               <div className="flex justify-between text-emerald-600 font-medium">

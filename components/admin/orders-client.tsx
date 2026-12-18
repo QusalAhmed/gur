@@ -1597,7 +1597,9 @@ export function OrdersClient() {
       cancelReason,
       effectiveStatusOrder.address?.division,
       effectiveStatusOrder.address?.district,
-      effectiveStatusOrder.address?.postal_code
+      effectiveStatusOrder.address?.postal_code,
+      effectiveStatusOrder.shipping_total,
+      effectiveStatusOrder.channel
     );
   }, [isStatusOpen, effectiveStatusOrder, newStatus, selectedCourier, cancelReason]);
 
@@ -1610,6 +1612,8 @@ export function OrdersClient() {
         statusError.code === "CUSTOMER_ADDRESS_REQUIRED" ||
         statusError.code === "POSTAL_CODE_REQUIRED" ||
         statusError.code === "GEO_LOCATION_REQUIRED" ||
+        statusError.code === "SHIPPING_TOTAL_REQUIRED" ||
+        statusError.code === "ORDER_CHANNEL_REQUIRED" ||
         statusError.code === "ORDER_ITEMS_REQUIRED" ||
         statusError.code === "COURIER_REQUIRED" ||
         statusError.code === "CANCEL_REASON_REQUIRED" ||
@@ -1619,6 +1623,8 @@ export function OrdersClient() {
         statusError.message.includes("division") ||
         statusError.message.includes("district") ||
         statusError.message.includes("address") ||
+        statusError.message.includes("Delivery charge") ||
+        statusError.message.includes("Order channel") ||
         statusError.message.includes("Courier")
       ) {
         setStatusError(null);
@@ -1673,7 +1679,9 @@ export function OrdersClient() {
         bulkTargetStatus === "cancelled" || bulkTargetStatus === "returned" ? bulkStatusNote : undefined,
         o.address?.division,
         o.address?.district,
-        o.address?.postal_code
+        o.address?.postal_code,
+        o.shipping_total,
+        o.channel
       );
       if (val.valid) {
         eligible.push(o);
@@ -3536,7 +3544,11 @@ export function OrdersClient() {
             </div>
             <div className="flex justify-between text-xs sm:text-sm text-muted-foreground">
               <span>Shipping Fee:</span>
-              <span className="font-mono">৳ {order.shipping_total.toLocaleString()}</span>
+              {order.shipping_total === null || order.shipping_total === undefined ? (
+                <span className="text-muted-foreground italic">Not set</span>
+              ) : (
+                <span className="font-mono">৳ {order.shipping_total.toLocaleString()}</span>
+              )}
             </div>
           </div>
 
@@ -4391,6 +4403,9 @@ export function OrdersClient() {
               {(singleStatusEligibility.code === "CUSTOMER_NAME_REQUIRED" ||
                 singleStatusEligibility.code === "CUSTOMER_PHONE_REQUIRED" ||
                 singleStatusEligibility.code === "CUSTOMER_ADDRESS_REQUIRED" ||
+                singleStatusEligibility.code === "POSTAL_CODE_REQUIRED" ||
+                singleStatusEligibility.code === "SHIPPING_TOTAL_REQUIRED" ||
+                singleStatusEligibility.code === "ORDER_CHANNEL_REQUIRED" ||
                 singleStatusEligibility.code === "ORDER_ITEMS_REQUIRED") && effectiveStatusOrder && (
                 <div className="flex items-center justify-end pt-1 border-t border-amber-500/20">
                   <Button
@@ -4462,7 +4477,10 @@ export function OrdersClient() {
                 {(statusError.code === "CUSTOMER_NAME_REQUIRED" ||
                   statusError.code === "CUSTOMER_PHONE_REQUIRED" ||
                   statusError.code === "CUSTOMER_ADDRESS_REQUIRED" ||
+                  statusError.code === "POSTAL_CODE_REQUIRED" ||
                   statusError.code === "GEO_LOCATION_REQUIRED" ||
+                  statusError.code === "SHIPPING_TOTAL_REQUIRED" ||
+                  statusError.code === "ORDER_CHANNEL_REQUIRED" ||
                   statusError.code === "ORDER_ITEMS_REQUIRED") && effectiveStatusOrder ? (
                   <Button
                     type="button"

@@ -797,7 +797,11 @@ export function OrderDetailView({
               )}
               <div className="flex justify-between text-muted-foreground">
                 <span>Shipping ({order.shipping_method_name || "Standard"})</span>
-                <span className="font-mono">{formatBDT(order.shipping_total)}</span>
+                {order.shipping_total === null || order.shipping_total === undefined ? (
+                  <span className="italic">Not set</span>
+                ) : (
+                  <span className="font-mono">{formatBDT(order.shipping_total)}</span>
+                )}
               </div>
               {Number(order.tax_total) > 0 && (
                 <div className="flex justify-between text-muted-foreground">

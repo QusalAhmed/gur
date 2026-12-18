@@ -427,8 +427,11 @@ export async function getParcelTrackingAction(
     // 8. Financials
     const computedSubtotal = items.reduce((sum, it) => sum + it.lineTotal, 0);
     const subtotal = Number(order.subtotal) > 0 ? Number(order.subtotal) : computedSubtotal;
-    const shippingTotal = Number(order.shipping_total) || 0;
-    const grandTotal = Number(order.grand_total) || (subtotal + shippingTotal);
+    const shippingTotal: number | null =
+      order.shipping_total === null || order.shipping_total === undefined
+        ? null
+        : Number(order.shipping_total);
+    const grandTotal = Number(order.grand_total) || (subtotal + (shippingTotal ?? 0));
     const advancePaid = getOrderAdvancePaid(order);
     const amountPaid = getOrderAmountPaidAfterDelivery(order);
     const codPayable = getOrderDueBalance({

@@ -1363,7 +1363,7 @@ export type Database = {
           shipping_method_id: string | null
           shipping_method_name: string | null
           shipping_phone: string | null
-          shipping_total: number
+          shipping_total: number | null
           status: Database["public"]["Enums"]["order_status"]
           subtotal: number
           tax_total: number
@@ -1379,7 +1379,7 @@ export type Database = {
           business_id?: string | null
           cancel_reason?: string | null
           cancelled_at?: string | null
-          channel?: string
+          channel?: string | null
           confirmed_at?: string | null
           coupon_code?: string | null
           courier_consignment_id?: string | null
@@ -1423,7 +1423,7 @@ export type Database = {
           shipping_method_id?: string | null
           shipping_method_name?: string | null
           shipping_phone?: string | null
-          shipping_total?: number
+          shipping_total?: number | null
           status?: Database["public"]["Enums"]["order_status"]
           subtotal: number
           tax_total?: number
@@ -1439,7 +1439,7 @@ export type Database = {
           business_id?: string | null
           cancel_reason?: string | null
           cancelled_at?: string | null
-          channel?: string
+          channel?: string | null
           confirmed_at?: string | null
           coupon_code?: string | null
           courier_consignment_id?: string | null
@@ -1483,7 +1483,7 @@ export type Database = {
           shipping_method_id?: string | null
           shipping_method_name?: string | null
           shipping_phone?: string | null
-          shipping_total?: number
+          shipping_total?: number | null
           status?: Database["public"]["Enums"]["order_status"]
           subtotal?: number
           tax_total?: number

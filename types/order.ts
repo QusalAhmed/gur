@@ -97,7 +97,7 @@ export interface Order {
   channel: "web" | "phone" | "whatsapp" | "admin" | "facebook" | "walk_in" | "";
   subtotal: number;
   discount_total: number;
-  shipping_total: number;
+  shipping_total: number | null;
   grand_total: number;
   advance_paid?: number;
   amount_paid: number;

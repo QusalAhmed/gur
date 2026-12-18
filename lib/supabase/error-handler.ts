@@ -189,6 +189,40 @@ export function parseDatabaseError(error: any): ParsedDatabaseError {
       };
     }
 
+    // 3c-3. Delivery Charge (Shipping Total) Required
+    if (
+      lowerMsg.includes("shipping_total_required") ||
+      lowerMsg.includes("delivery charge is required")
+    ) {
+      return {
+        title: "Delivery Charge Required",
+        message: "Cannot advance order to Confirmed without specifying the delivery charge.",
+        resolution: "Click 'Edit Order' to enter the delivery charge (enter 0 for free delivery or pickup), then retry confirming.",
+        code: "SHIPPING_TOTAL_REQUIRED",
+        details: rawMessage,
+        isRlsError: false,
+        isWorkflowError: true,
+        originalError: error,
+      };
+    }
+
+    // 3c-4. Order Channel Required
+    if (
+      lowerMsg.includes("order_channel_required") ||
+      lowerMsg.includes("order channel is required")
+    ) {
+      return {
+        title: "Order Channel Required",
+        message: "Cannot advance order to Confirmed without selecting an order channel.",
+        resolution: "Click 'Edit Order' to select the order channel (e.g. Phone, WhatsApp, Web), then retry confirming.",
+        code: "ORDER_CHANNEL_REQUIRED",
+        details: rawMessage,
+        isRlsError: false,
+        isWorkflowError: true,
+        originalError: error,
+      };
+    }
+
     // 3d. Order Items Required
     if (
       lowerMsg.includes("order_items_required") ||
@@ -477,7 +511,9 @@ export function validateOrderStatusTransition(
   cancelReason?: string | null,
   division?: string | null,
   district?: string | null,
-  postalCode?: string | null
+  postalCode?: string | null,
+  shippingTotal?: number | null,
+  channel?: string | null
 ): TransitionValidationResult {
   const normalizedCurrent = currentStatus === "partially_delivered" ? "delivered" : currentStatus;
   const normalizedTarget = targetStatus === "partially_delivered" ? "delivered" : targetStatus;
@@ -611,6 +647,29 @@ export function validateOrderStatusTransition(
         valid: false,
         code: "POSTAL_CODE_REQUIRED",
         reason: "A valid 4-digit zip/postal code is required before confirming order. Please edit the order to provide the zip code.",
+      };
+    }
+
+    // 6f. Delivery charge required (0 is valid for free delivery / pickup, NULL is not)
+    if (
+      shippingTotal === undefined ||
+      shippingTotal === null ||
+      Number.isNaN(Number(shippingTotal)) ||
+      Number(shippingTotal) < 0
+    ) {
+      return {
+        valid: false,
+        code: "SHIPPING_TOTAL_REQUIRED",
+        reason: "Delivery charge is required before confirming order (enter 0 for free delivery or pickup). Please edit the order to set it.",
+      };
+    }
+
+    // 6g. Order channel required
+    if (!(channel || "").trim()) {
+      return {
+        valid: false,
+        code: "ORDER_CHANNEL_REQUIRED",
+        reason: "Order channel is required before confirming order. Please edit the order to select a channel.",
       };
     }
   }

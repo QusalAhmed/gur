@@ -23,7 +23,8 @@ export function OrderCartDetailsCard({
 }: OrderCartDetailsCardProps) {
   const items = data.items || [];
   const displaySubtotal = data.subtotal || items.reduce((acc, it) => acc + it.lineTotal, 0);
-  const displayShipping = data.shippingTotal || 0;
+  const hasShipping = data.shippingTotal !== null && data.shippingTotal !== undefined;
+  const displayShipping = hasShipping ? Number(data.shippingTotal) : 0;
   const displayGrandTotal = data.grandTotal || displaySubtotal + displayShipping;
   const displayTotalWeightKg = data.totalWeightKg || 1;
   const isDelivered = isOrderDeliveredStatus(data.status);
@@ -201,7 +202,11 @@ export function OrderCartDetailsCard({
               {data.destinationDistrict || (lang === "bn" ? "হোম ডেলিভারি" : "Home Delivery")})
             </span>
           </div>
-          {displayShipping === 0 ? (
+          {!hasShipping ? (
+            <span className="text-xs italic text-stone-500 dark:text-stone-400">
+              {lang === "bn" ? "নির্ধারিত হয়নি" : "Not set"}
+            </span>
+          ) : displayShipping === 0 ? (
             <span className="font-medium text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded-md text-xs border border-emerald-200 dark:border-emerald-800 flex items-center gap-1 font-sans">
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
               <span>{lang === "bn" ? "ফ্রি ডেলিভারি" : "Free Delivery"}</span>

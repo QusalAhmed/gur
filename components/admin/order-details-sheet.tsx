@@ -1691,7 +1691,11 @@ export function OrderDetailsSheet({
                   )}
                   <div className="flex justify-between">
                     <span>Shipping Fee</span>
-                    <span className="font-mono text-foreground">৳ {order.shipping_total.toLocaleString()}</span>
+                    {order.shipping_total === null || order.shipping_total === undefined ? (
+                      <span className="text-muted-foreground italic">Not set</span>
+                    ) : (
+                      <span className="font-mono text-foreground">৳ {order.shipping_total.toLocaleString()}</span>
+                    )}
                   </div>
                   <div className="flex justify-between items-center text-foreground font-semibold">
                     <span>Total Weight (Parcel)</span>

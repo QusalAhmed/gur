@@ -306,7 +306,7 @@ export interface DbOrder {
   fulfillment_status: "unfulfilled" | "partial" | "fulfilled";
   currency: string;
   subtotal: number;
-  shipping_total: number;
+  shipping_total: number | null;
   discount_total: number;
   tax_total: number;
   grand_total: number;

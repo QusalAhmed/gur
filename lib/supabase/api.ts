@@ -422,7 +422,10 @@ export function formatDbOrderRecord(data: any): Order {
     channel: (data.channel || "") as Order["channel"],
     subtotal: Number(data.subtotal) || 0,
     discount_total: Number(data.discount_total) || 0,
-    shipping_total: Number(data.shipping_total) || 0,
+    shipping_total:
+      data.shipping_total === null || data.shipping_total === undefined
+        ? null
+        : Number(data.shipping_total),
     grand_total: Number(data.grand_total) || 0,
     advance_paid: Number(data.advance_paid) || 0,
     amount_paid: getOrderAmountPaidAfterDelivery(data),
