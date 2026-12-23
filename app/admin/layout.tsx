@@ -44,9 +44,5 @@ export default function AdminLayout({
 }: {
   children: React.ReactNode;
 }) {
-  return (
-    <React.Suspense fallback={null}>
-      <AdminLayoutClient>{children}</AdminLayoutClient>
-    </React.Suspense>
-  );
+  return <AdminLayoutClient>{children}</AdminLayoutClient>;
 }

@@ -66,12 +66,60 @@ function getSwScope(): string {
   return isAdminSubdomain ? "/" : "/admin";
 }
 
+const PUSH_SYNC_STORAGE_KEY = "gur_admin_push_synced_v1";
+const PUSH_SYNC_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+function shouldSyncPushSubscription(userId: string, endpoint: string): boolean {
+  try {
+    const raw = localStorage.getItem(PUSH_SYNC_STORAGE_KEY);
+    if (!raw) return true;
+    const parsed = JSON.parse(raw) as { key?: string; syncedAt?: number };
+    const expectedKey = `${userId}:${endpoint}`;
+    if (parsed.key !== expectedKey) return true;
+    if (!parsed.syncedAt || Date.now() - parsed.syncedAt > PUSH_SYNC_TTL_MS) return true;
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function markPushSubscriptionSynced(userId: string, endpoint: string): void {
+  try {
+    localStorage.setItem(
+      PUSH_SYNC_STORAGE_KEY,
+      JSON.stringify({ key: `${userId}:${endpoint}`, syncedAt: Date.now() })
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function scheduleIdleTask(cb: () => void, timeoutMs = 1500): () => void {
+  if (typeof window === "undefined") return () => {};
+  const win = window as Window & {
+    requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
+    cancelIdleCallback?: (handle: number) => void;
+  };
+  if (typeof win.requestIdleCallback === "function") {
+    const id = win.requestIdleCallback(cb, { timeout: timeoutMs });
+    return () => win.cancelIdleCallback?.(id);
+  }
+  const timer = window.setTimeout(cb, Math.min(timeoutMs, 800));
+  return () => window.clearTimeout(timer);
+}
+
 /**
  * Best-effort cleanup called right before logout so a shared phone or PC
  * stops receiving admin Web Push notifications after sign-out.
  */
 export async function cleanupAdminPushOnLogout(): Promise<void> {
   if (typeof window === "undefined") return;
+
+  try {
+    localStorage.removeItem(PUSH_SYNC_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
 
   try {
     const nav = navigator as Navigator & {
@@ -191,7 +239,7 @@ export function AdminPwaProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Register lightweight Admin Service Worker & listen for SW messages
+  // Register lightweight Admin Service Worker (deferred until idle) & listen for SW messages
   React.useEffect(() => {
     if (typeof window === "undefined" || !("serviceWorker" in navigator)) {
       return;
@@ -200,27 +248,43 @@ export function AdminPwaProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false;
     const scope = getSwScope();
 
-    const registerSw = async () => {
-      try {
-        const reg = await navigator.serviceWorker.register("/sw.js", {
-          scope,
-          updateViaCache: "none",
-        });
-        if (cancelled) return;
-        registrationRef.current = reg;
-
-        if ("PushManager" in window) {
-          const existingSub = await reg.pushManager.getSubscription();
-          if (!cancelled) {
-            setSubscription(existingSub);
-          }
+    const syncSubFromRegistration = async (reg: ServiceWorkerRegistration) => {
+      registrationRef.current = reg;
+      if ("PushManager" in window) {
+        const existingSub = await reg.pushManager.getSubscription();
+        if (!cancelled) {
+          setSubscription(existingSub);
         }
-      } catch (err) {
-        console.warn("[AdminPWA] Service worker registration skipped:", err);
       }
     };
 
-    registerSw();
+    // Fast path: read existing SW registration immediately without forcing a network update check
+    navigator.serviceWorker
+      .getRegistration(scope)
+      .then((existingReg) => {
+        if (existingReg && !cancelled) {
+          void syncSubFromRegistration(existingReg);
+        }
+      })
+      .catch(() => {});
+
+    // Defer register()/update check until idle so it doesn't compete with critical startup fetches
+    const cancelIdle = scheduleIdleTask(() => {
+      if (cancelled) return;
+      navigator.serviceWorker
+        .register("/sw.js", {
+          scope,
+          updateViaCache: "none",
+        })
+        .then((reg) => {
+          if (!cancelled) {
+            void syncSubFromRegistration(reg);
+          }
+        })
+        .catch((err) => {
+          console.warn("[AdminPWA] Service worker registration skipped:", err);
+        });
+    }, 2000);
 
     const handleSwMessage = (event: MessageEvent) => {
       const msg = event.data;
@@ -249,32 +313,36 @@ export function AdminPwaProvider({ children }: { children: React.ReactNode }) {
     navigator.serviceWorker.addEventListener("message", handleSwMessage);
     return () => {
       cancelled = true;
+      cancelIdle();
       navigator.serviceWorker.removeEventListener("message", handleSwMessage);
     };
   }, [queryClient, router]);
 
-  // Fetch authoritative server VAPID config & sync existing browser subscription when signed in
+  // Fetch authoritative server VAPID config & sync existing browser subscription when signed in (deferred to idle)
   React.useEffect(() => {
     if (!isAuthenticated || !user?.id) return;
 
     let cancelled = false;
+    const hasBundledVapid = Boolean(process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY);
 
     const loadPushConfig = async () => {
       try {
-        const res = await fetch("/api/admin/push", {
-          method: "GET",
-          cache: "no-store",
-        });
-        if (!res.ok || cancelled) return;
-        const data = await res.json();
-        if (cancelled || !data.success) return;
+        if (!hasBundledVapid) {
+          const res = await fetch("/api/admin/push", {
+            method: "GET",
+            cache: "no-store",
+          });
+          if (!res.ok || cancelled) return;
+          const data = await res.json();
+          if (cancelled || !data.success) return;
 
-        setIsPushConfigured(Boolean(data.configured));
-        if (typeof data.vapidPublicKey === "string" && data.vapidPublicKey) {
-          setVapidPublicKey(data.vapidPublicKey);
+          setIsPushConfigured(Boolean(data.configured));
+          if (typeof data.vapidPublicKey === "string" && data.vapidPublicKey) {
+            setVapidPublicKey(data.vapidPublicKey);
+          }
         }
 
-        // Keep DB in sync if this browser already has an active subscription
+        // Keep DB in sync only when this browser's subscription changed or hasn't synced in 24h
         if (registrationRef.current && "PushManager" in window) {
           const existingSub =
             await registrationRef.current.pushManager.getSubscription();
@@ -284,7 +352,8 @@ export function AdminPwaProvider({ children }: { children: React.ReactNode }) {
             if (
               serialized.endpoint &&
               serialized.keys?.p256dh &&
-              serialized.keys?.auth
+              serialized.keys?.auth &&
+              shouldSyncPushSubscription(user.id, serialized.endpoint)
             ) {
               fetch("/api/admin/push", {
                 method: "POST",
@@ -296,7 +365,13 @@ export function AdminPwaProvider({ children }: { children: React.ReactNode }) {
                     auth: serialized.keys.auth,
                   },
                 }),
-              }).catch(() => {});
+              })
+                .then((r) => {
+                  if (r.ok) {
+                    markPushSubscriptionSynced(user.id, serialized.endpoint!);
+                  }
+                })
+                .catch(() => {});
             }
           }
         }
@@ -305,9 +380,15 @@ export function AdminPwaProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
-    loadPushConfig();
+    const cancelIdle = scheduleIdleTask(() => {
+      if (!cancelled) {
+        void loadPushConfig();
+      }
+    }, 2500);
+
     return () => {
       cancelled = true;
+      cancelIdle();
     };
   }, [isAuthenticated, user?.id]);
 
@@ -411,6 +492,9 @@ export function AdminPwaProvider({ children }: { children: React.ReactNode }) {
         throw new Error(data.error || "Failed to register push subscription.");
       }
 
+      if (user?.id) {
+        markPushSubscriptionSynced(user.id, serialized.endpoint);
+      }
       setSubscription(sub);
       toast.success("Push notifications enabled on this device!");
       return true;
@@ -422,7 +506,7 @@ export function AdminPwaProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setIsBusy(false);
     }
-  }, [isIOS, isPushSupported, isStandalone, vapidPublicKey]);
+  }, [isIOS, isPushSupported, isStandalone, user?.id, vapidPublicKey]);
 
   const disablePush = React.useCallback(async (): Promise<boolean> => {
     setIsBusy(true);
@@ -443,6 +527,11 @@ export function AdminPwaProvider({ children }: { children: React.ReactNode }) {
         await activeSub.unsubscribe().catch(() => {});
       }
 
+      try {
+        localStorage.removeItem(PUSH_SYNC_STORAGE_KEY);
+      } catch {
+        // Ignore storage errors
+      }
       setSubscription(null);
       toast.success("Push notifications turned off on this device.");
       return true;

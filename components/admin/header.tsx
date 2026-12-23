@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import {
   Search,
   LogOut,
@@ -17,7 +18,6 @@ import {
 import { toast } from "sonner";
 import { AdminNotificationsPopover } from "@/components/admin/notifications-popover";
 import { AdminSmsBalance } from "@/components/admin/sms-balance";
-import { CommandPalette } from "@/components/admin/command-palette";
 import { ThemeToggle } from "@/components/admin/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -42,7 +42,6 @@ import {
 } from "@/components/ui/responsive-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ImageUploader } from "@/components/ui/image-uploader";
 import { usePathname, useRouter } from "next/navigation";
 import { useAdminAuth } from "@/components/admin/auth-context";
 import { useAdminPwa } from "@/components/admin/admin-pwa-provider";
@@ -50,6 +49,16 @@ import { useSiteSettings } from "@/hooks/use-site-settings";
 import { ROLE_CONFIG } from "@/lib/admin-permissions";
 import { AdminLoadingBar } from "@/components/admin/admin-loading-bar";
 import { cn } from "@/lib/utils";
+
+const CommandPalette = dynamic(
+  () => import("@/components/admin/command-palette").then((mod) => mod.CommandPalette),
+  { ssr: false }
+);
+
+const ImageUploader = dynamic(
+  () => import("@/components/ui/image-uploader").then((mod) => mod.ImageUploader),
+  { ssr: false }
+);
 
 const emptySubscribe = () => () => {};
 function useMounted() {
@@ -441,11 +450,15 @@ export function AdminHeader() {
         </div>
 
         {/* Attached Loading Animation Bar */}
-        <AdminLoadingBar />
+        <React.Suspense fallback={null}>
+          <AdminLoadingBar />
+        </React.Suspense>
       </header>
 
-      {/* Global Command Palette Dialog */}
-      <CommandPalette open={isCommandOpen} onOpenChange={setIsCommandOpen} />
+      {/* Global Command Palette Dialog (lazy-loaded on first open) */}
+      {isCommandOpen && (
+        <CommandPalette open={isCommandOpen} onOpenChange={setIsCommandOpen} />
+      )}
 
       {/* Profile Dialog */}
       <Dialog open={isProfileOpen} onOpenChange={setIsProfileOpen}>
@@ -468,13 +481,15 @@ export function AdminHeader() {
                 </AvatarFallback>
               </Avatar>
               <div className="w-full max-w-xs">
-                <ImageUploader
-                  value={profileAvatarUrl}
-                  onChange={(items) => {
-                    const first = items[0];
-                    if (first?.url) setProfileAvatarUrl(first.url);
-                  }}
-                />
+                {isProfileOpen && (
+                  <ImageUploader
+                    value={profileAvatarUrl}
+                    onChange={(items) => {
+                      const first = items[0];
+                      if (first?.url) setProfileAvatarUrl(first.url);
+                    }}
+                  />
+                )}
               </div>
             </div>
 

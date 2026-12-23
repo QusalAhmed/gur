@@ -308,9 +308,28 @@ function toCleanPath(href: string): string {
   return href;
 }
 
+function SidebarSearchParamsSync({
+  onChange,
+}: {
+  onChange: (value: string) => void;
+}) {
+  const searchParams = useSearchParams();
+  const serialized = searchParams?.toString() || "";
+
+  React.useEffect(() => {
+    onChange(serialized);
+  }, [serialized, onChange]);
+
+  return null;
+}
+
 export function AdminSidebar() {
   const pathname = usePathname();
-  const searchParams = useSearchParams();
+  const [searchParamsStr, setSearchParamsStr] = React.useState("");
+  const searchParams = React.useMemo(
+    () => new URLSearchParams(searchParamsStr),
+    [searchParamsStr]
+  );
   const { user, role, logout } = useAdminAuth();
   const { data: counts } = useAdminBadgeCounts();
   const { storeName, logoUrl } = useSiteSettings();
@@ -329,7 +348,7 @@ export function AdminSidebar() {
     if (isMobile) {
       setOpenMobile(false);
     }
-  }, [pathname, searchParams, isMobile, setOpenMobile]);
+  }, [pathname, searchParamsStr, isMobile, setOpenMobile]);
 
   const roleConfig = role ? ROLE_CONFIG[role] : ROLE_CONFIG.support;
 
@@ -488,6 +507,9 @@ export function AdminSidebar() {
       collapsible="icon"
       className="border-r border-border/80 bg-zinc-50/50 dark:bg-zinc-950/50 backdrop-blur-sm transition-[width] duration-200"
     >
+      <React.Suspense fallback={null}>
+        <SidebarSearchParamsSync onChange={setSearchParamsStr} />
+      </React.Suspense>
       {/* Brand Header */}
       <SidebarHeader className="border-b border-border/60 px-3.5 py-3 group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:py-2.5">
         <Link

@@ -26,10 +26,17 @@ import { cn } from "@/lib/utils";
 
 export function AdminSmsBalance() {
   const [mounted, setMounted] = React.useState(false);
+  const [isDesktopXl, setIsDesktopXl] = React.useState(false);
+  const [popoverOpen, setPopoverOpen] = React.useState(false);
   const [lastRefreshed, setLastRefreshed] = React.useState<Date | null>(null);
 
   React.useEffect(() => {
     setMounted(true);
+    const mq = window.matchMedia("(min-width: 1280px)");
+    const update = () => setIsDesktopXl(mq.matches);
+    update();
+    mq.addEventListener?.("change", update);
+    return () => mq.removeEventListener?.("change", update);
   }, []);
 
   const { data, isLoading, isFetching, isError, refetch } = useQuery({
@@ -39,6 +46,7 @@ export function AdminSmsBalance() {
       setLastRefreshed(new Date());
       return res;
     },
+    enabled: mounted && (isDesktopXl || popoverOpen),
     staleTime: 1000 * 60 * 3, // Cache balance for 3 minutes
     refetchOnWindowFocus: false,
     retry: 1,
@@ -83,7 +91,7 @@ export function AdminSmsBalance() {
   }
 
   return (
-    <Popover>
+    <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
       <PopoverTrigger asChild>
         <button
           type="button"

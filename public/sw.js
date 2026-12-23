@@ -1,15 +1,45 @@
 // Gur Admin Lite PWA Service Worker
 // - Zero caching of authenticated admin pages or API responses (preserves no-store & PII safety)
+// - Navigation Preload so document fetches start in parallel with SW boot
+// - Bounded CacheFirst for immutable /_next/static/* assets (production only) and SWR for icons
 // - Minimal offline fallback screen when network navigation fails
 // - Web Push notifications with foreground suppression, App Icon Badge sync, and deep-link focus
 
-const OFFLINE_CACHE = "gur-admin-offline-v1";
+const OFFLINE_CACHE = "gur-admin-offline-v2";
+const STATIC_CACHE = "gur-admin-static-v2";
+const MAX_STATIC_ENTRIES = 180;
 const OFFLINE_URL = "/admin-offline.html";
 const OFFLINE_ASSETS = [
   OFFLINE_URL,
   "/icons/admin-icon-192.png",
   "/icons/admin-badge-96.png",
 ];
+const ACTIVE_CACHES = new Set([OFFLINE_CACHE, STATIC_CACHE]);
+
+function isDevHost() {
+  const host = self.location.hostname;
+  return host === "localhost" || host === "127.0.0.1" || host.endsWith(".localhost");
+}
+
+function isIconPath(pathname) {
+  return pathname.startsWith("/icons/") || pathname.startsWith("/admin-icon/");
+}
+
+function isImmutableNextAsset(pathname) {
+  return pathname.startsWith("/_next/static/");
+}
+
+async function trimCache(cacheName, maxEntries) {
+  try {
+    const cache = await caches.open(cacheName);
+    const keys = await cache.keys();
+    if (keys.length <= maxEntries) return;
+    const toDelete = keys.slice(0, keys.length - maxEntries);
+    await Promise.all(toDelete.map((req) => cache.delete(req)));
+  } catch {
+    // Best-effort cache pruning
+  }
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -23,44 +53,121 @@ self.addEventListener("install", (event) => {
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches
-      .keys()
-      .then((keys) =>
-        Promise.all(
-          keys
-            .filter((key) => key !== OFFLINE_CACHE)
-            .map((key) => caches.delete(key))
-        )
-      )
-      .then(() => self.clients.claim())
+    Promise.all([
+      caches
+        .keys()
+        .then((keys) =>
+          Promise.all(
+            keys
+              .filter((key) => !ACTIVE_CACHES.has(key))
+              .map((key) => caches.delete(key))
+          )
+        ),
+      self.registration.navigationPreload
+        ? self.registration.navigationPreload.enable().catch(() => {})
+        : Promise.resolve(),
+    ]).then(() => self.clients.claim())
   );
 });
 
-// Network-only fetch: only provide the static offline page if a document navigation fails offline
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
 
-  // Serve cached static icon on offline page if offline
   const url = new URL(request.url);
-  if (url.origin === self.location.origin && OFFLINE_ASSETS.includes(url.pathname)) {
+  if (url.origin !== self.location.origin) return;
+
+  // Never cache API responses or Next.js data/RSC payloads
+  if (url.pathname.startsWith("/api/")) return;
+
+  // Static offline fallback assets: CacheFirst for instant offline/splash icon access
+  if (OFFLINE_ASSETS.includes(url.pathname)) {
     event.respondWith(
-      fetch(request).catch(() => caches.match(request))
+      caches.open(OFFLINE_CACHE).then((cache) =>
+        cache.match(request).then(
+          (cached) =>
+            cached ||
+            fetch(request).then((res) => {
+              if (res && res.ok && res.type === "basic") {
+                cache.put(request, res.clone()).catch(() => {});
+              }
+              return res;
+            })
+        )
+      )
     );
     return;
   }
 
+  // Immutable content-hashed Next.js static bundles (JS/CSS/fonts/media): CacheFirst in prod
+  if (!isDevHost() && isImmutableNextAsset(url.pathname)) {
+    event.respondWith(
+      caches.open(STATIC_CACHE).then((cache) =>
+        cache.match(request).then((cached) => {
+          if (cached) return cached;
+          return fetch(request).then((res) => {
+            if (res && res.ok && res.type === "basic") {
+              const copy = res.clone();
+              event.waitUntil(
+                cache
+                  .put(request, copy)
+                  .then(() => trimCache(STATIC_CACHE, MAX_STATIC_ENTRIES))
+                  .catch(() => {})
+              );
+            }
+            return res;
+          });
+        })
+      )
+    );
+    return;
+  }
+
+  // Brand & app icons: StaleWhileRevalidate so startup icons paint immediately
+  if (isIconPath(url.pathname)) {
+    event.respondWith(
+      caches.open(STATIC_CACHE).then((cache) =>
+        cache.match(request).then((cached) => {
+          const networkFetch = fetch(request)
+            .then((res) => {
+              if (res && res.ok && res.type === "basic") {
+                const copy = res.clone();
+                event.waitUntil(
+                  cache
+                    .put(request, copy)
+                    .then(() => trimCache(STATIC_CACHE, MAX_STATIC_ENTRIES))
+                    .catch(() => {})
+                );
+              }
+              return res;
+            })
+            .catch(() => cached);
+
+          return cached || networkFetch;
+        })
+      )
+    );
+    return;
+  }
+
+  // Network-only for document navigations (uses Navigation Preload when available; zero HTML caching)
   if (request.mode !== "navigate") return;
 
   event.respondWith(
-    fetch(request).catch(async () => {
-      const cached = await caches.match(OFFLINE_URL);
-      if (cached) return cached;
-      return new Response("Offline — please reconnect and retry.", {
-        status: 503,
-        headers: { "Content-Type": "text/plain; charset=utf-8" },
-      });
-    })
+    (async () => {
+      try {
+        const preloadResponse = await event.preloadResponse;
+        if (preloadResponse) return preloadResponse;
+        return await fetch(request);
+      } catch {
+        const cached = await caches.match(OFFLINE_URL);
+        if (cached) return cached;
+        return new Response("Offline — please reconnect and retry.", {
+          status: 503,
+          headers: { "Content-Type": "text/plain; charset=utf-8" },
+        });
+      }
+    })()
   );
 });
 

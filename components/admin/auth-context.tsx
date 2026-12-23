@@ -1,7 +1,7 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
-import { useRouter } from "next/navigation";
+import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useCallback } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { AdminUser, AdminRole } from "@/lib/admin-auth";
 import { sanitizeAdminRedirect } from "@/lib/admin-permissions";
 import { updateAdminProfileAction } from "@/actions/admin-profile";
@@ -20,6 +20,7 @@ interface AdminAuthContextType {
   }) => Promise<{ success: boolean; error?: string; user?: AdminUser }>;
   logout: () => Promise<void>;
   updateUser: (updatedFields: Partial<AdminUser>) => void;
+  hydrateUser: (serverUser: AdminUser) => void;
   saveProfile: (params: {
     name: string;
     avatarUrl: string;
@@ -31,10 +32,58 @@ const AdminAuthContext = createContext<AdminAuthContextType | undefined>(undefin
 
 const LEGACY_LOCAL_STORAGE_KEY = "gur_admin_user";
 
+function isUnauthenticatedAuthRoute(pathname: string | null): boolean {
+  return (
+    pathname === "/login" ||
+    pathname === "/admin/login" ||
+    pathname === "/unauthorized" ||
+    pathname === "/admin/unauthorized"
+  );
+}
+
+/**
+ * Hydrates AdminAuthProvider with the session already verified on the server
+ * by AdminProtectedLayout so the client skips a redundant startup RTT to /api/admin/auth/session.
+ */
+export function AdminSessionHydrator({ user }: { user: AdminUser }) {
+  const { hydrateUser } = useAdminAuth();
+
+  useLayoutEffect(() => {
+    hydrateUser(user);
+  }, [hydrateUser, user]);
+
+  return null;
+}
+
 export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AdminUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const hydratedFromServerRef = useRef(false);
+  const fallbackRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const router = useRouter();
+  const pathname = usePathname();
+
+  const hydrateUser = useCallback((serverUser: AdminUser) => {
+    hydratedFromServerRef.current = true;
+    if (fallbackRefreshTimerRef.current) {
+      clearTimeout(fallbackRefreshTimerRef.current);
+      fallbackRefreshTimerRef.current = null;
+    }
+    setUser((prev) => {
+      if (
+        prev &&
+        prev.id === serverUser.id &&
+        prev.role === serverUser.role &&
+        prev.name === serverUser.name &&
+        prev.email === serverUser.email &&
+        prev.avatarUrl === serverUser.avatarUrl
+      ) {
+        return prev;
+      }
+      return serverUser;
+    });
+    setIsLoading(false);
+  }, []);
 
   // Load authoritative session from server (no localStorage identity storage)
   const refreshSession = useCallback(async () => {
@@ -77,10 +126,32 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Run initial session check once on mount
+  // Skip the client session fetch when server layout already hydrated the session or on /login
+  // Gives streaming AdminProtectedGate a brief window to hydrate before falling back to /api/admin/auth/session
   useEffect(() => {
-    refreshSession();
-  }, [refreshSession]);
+    if (typeof window !== "undefined") {
+      localStorage.removeItem(LEGACY_LOCAL_STORAGE_KEY);
+    }
+
+    if (hydratedFromServerRef.current || isUnauthenticatedAuthRoute(pathname)) {
+      setIsLoading(false);
+      return;
+    }
+
+    fallbackRefreshTimerRef.current = setTimeout(() => {
+      fallbackRefreshTimerRef.current = null;
+      if (!hydratedFromServerRef.current) {
+        refreshSession();
+      }
+    }, 1500);
+
+    return () => {
+      if (fallbackRefreshTimerRef.current) {
+        clearTimeout(fallbackRefreshTimerRef.current);
+        fallbackRefreshTimerRef.current = null;
+      }
+    };
+  }, [refreshSession, pathname]);
 
   const login = useCallback(
     async (params: {
@@ -185,9 +256,10 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
       login,
       logout,
       updateUser,
+      hydrateUser,
       saveProfile,
     }),
-    [user, isLoading, login, logout, updateUser, saveProfile]
+    [user, isLoading, login, logout, updateUser, hydrateUser, saveProfile]
   );
 
   return (

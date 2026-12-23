@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { SpanStatusCode, trace } from "@opentelemetry/api";
 import { redirect, unstable_rethrow } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
@@ -40,7 +41,7 @@ export function getActorUuid(session: StaffSession | null | undefined): string |
  * the HMAC-signed Admin Session Token (ADMIN_COOKIE_NAME), validating
  * active staff membership against staff_members / env root credentials.
  */
-export async function getStaffSession(): Promise<StaffSession | null> {
+const getStaffSessionCached = cache(async (): Promise<StaffSession | null> => {
   return tracer.startActiveSpan("admin.getStaffSession", async (span): Promise<StaffSession | null> => {
     try {
       const adminClient = getSupabaseAdmin();
@@ -145,6 +146,10 @@ export async function getStaffSession(): Promise<StaffSession | null> {
       span.end();
     }
   });
+});
+
+export async function getStaffSession(): Promise<StaffSession | null> {
+  return getStaffSessionCached();
 }
 
 /**

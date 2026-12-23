@@ -84,15 +84,31 @@ function bufferToHex(buffer: ArrayBuffer): string {
   return hex;
 }
 
+let cachedHmacSecret: string | null = null;
+let cachedHmacKeyPromise: Promise<CryptoKey> | null = null;
+
 async function getHmacKey(secret: string): Promise<CryptoKey> {
+  if (cachedHmacSecret === secret && cachedHmacKeyPromise) {
+    return cachedHmacKeyPromise;
+  }
+
   const enc = new TextEncoder();
-  return globalThis.crypto.subtle.importKey(
-    "raw",
-    enc.encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign", "verify"]
-  );
+  cachedHmacSecret = secret;
+  cachedHmacKeyPromise = globalThis.crypto.subtle
+    .importKey(
+      "raw",
+      enc.encode(secret),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign", "verify"]
+    )
+    .catch((err) => {
+      cachedHmacSecret = null;
+      cachedHmacKeyPromise = null;
+      throw err;
+    });
+
+  return cachedHmacKeyPromise;
 }
 
 /**
