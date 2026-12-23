@@ -99,17 +99,32 @@ describe("Gemini order extract helpers", () => {
     expect(hasValidOrderImageMagicBytes(fakeScriptBase64, "image/png")).toBe(false);
   });
 
-  it("builds prompt including catalog EN/BN names and optional staff hint", () => {
+  it("builds prompt including catalog EN/BN names, messy text, and optional staff hint", () => {
     const prompt = buildOrderExtractPrompt({
       catalogProducts: SAMPLE_CATALOG,
       imageCount: 2,
+      messyText: "Rahim 01711000011 Mirpur 10 Dhaka 2kg patali",
       hint: "Customer wants delivery after 5 PM",
     });
 
     expect(prompt).toContain("2 attached picture(s)");
+    expect(prompt).toContain("Messy / Unstructured Order Text:");
+    expect(prompt).toContain("Rahim 01711000011 Mirpur 10 Dhaka 2kg patali");
     expect(prompt).toContain("Customer wants delivery after 5 PM");
     expect(prompt).toContain('sku="PATALI-1KG-JAR"');
     expect(prompt).toContain('name_bn="খেজুরের পাটালি গুড়"');
+  });
+
+  it("builds text-only prompt cleanly when no pictures are attached", () => {
+    const prompt = buildOrderExtractPrompt({
+      catalogProducts: SAMPLE_CATALOG,
+      imageCount: 0,
+      messyText: "1 jhola gur Cumilla 01812345678",
+    });
+
+    expect(prompt).toContain("messy/unstructured order text below");
+    expect(prompt).not.toContain("attached picture(s)");
+    expect(prompt).toContain("1 jhola gur Cumilla 01812345678");
   });
 
   it("normalizes phones, courier names, ref codes, and reconciles catalog items", () => {
@@ -357,5 +372,80 @@ describe("extractOrderFromPicturesAction", () => {
     );
     expect(res.success).toBe(true);
     expect(res.model).toBe("gemini-3.5-flash-lite");
+  });
+
+  it("rejects empty submissions with neither messy text nor pictures", async () => {
+    const res = await extractOrderFromPicturesAction({
+      images: [],
+      messyText: "  ",
+      hint: "",
+    });
+
+    expect(res.success).toBe(false);
+    expect(res.code).toBe("VALIDATION_ERROR");
+    expect(mockInteractionsCreate).not.toHaveBeenCalled();
+  });
+
+  it("extracts order from messy text alone using default v1 Interactions client and gemini-4-hydrogen", async () => {
+    mockInteractionsCreate.mockResolvedValueOnce({
+      output_text: JSON.stringify({
+        customerName: "Tariq Hasan",
+        phone: "01711998877",
+        alternativePhone: "",
+        email: "",
+        differentShippingRecipient: false,
+        shippingRecipientName: "",
+        shippingPhone: "",
+        division: "Dhaka",
+        district: "Dhaka",
+        postalCode: "1216",
+        addressLine: "Section 10, Mirpur, Dhaka",
+        channel: "whatsapp",
+        refCode: "",
+        method: "bkash",
+        advancePaid: 500,
+        discountTotal: null,
+        shippingTotal: 80,
+        courierName: "",
+        customerNote: "",
+        deliveryNote: "Deliver after 4 PM",
+        packagingNote: "",
+        staffNote: "TrxID 9AB123",
+        items: [
+          {
+            rawText: "2kg patali jar",
+            matchedSku: "PATALI-1KG-JAR",
+            matchedVariantId: "var-patali-1kg",
+            quantity: 2,
+            quotedUnitPrice: null,
+            confidence: "high",
+            reason: "Matched 1kg jar x2",
+          },
+        ],
+        warnings: [],
+        confidence: "high",
+      }),
+      usage: { total_tokens: 280 },
+    });
+
+    const res = await extractOrderFromPicturesAction({
+      messyText:
+        "Tariq Hasan 01711998877, Mirpur 10 Dhaka-1216, 2kg patali jar, 500 bkash advance TrxID 9AB123, deliver after 4pm",
+    });
+
+    expect(mockClientCtor).toHaveBeenCalledWith({
+      apiKey: "test-gemini-key",
+    });
+    expect(mockInteractionsCreate).toHaveBeenCalledTimes(1);
+    const callArg = mockInteractionsCreate.mock.calls[0]?.[0];
+    expect(callArg.model).toBe("gemini-4-hydrogen");
+    expect(callArg.store).toBe(false);
+    expect(typeof callArg.input).toBe("string");
+    expect(callArg.input).toContain("Tariq Hasan 01711998877");
+
+    expect(res.success).toBe(true);
+    expect(res.data?.customerName).toBe("Tariq Hasan");
+    expect(res.data?.advancePaid).toBe(500);
+    expect(res.data?.items[0]?.quantity).toBe(2);
   });
 });

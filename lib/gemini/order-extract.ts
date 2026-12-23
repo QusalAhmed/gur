@@ -8,6 +8,7 @@ import {
 import type { CatalogProduct } from "@/types/order";
 
 export const MAX_ORDER_EXTRACT_IMAGES = 4;
+export const MAX_ORDER_EXTRACT_TEXT_LENGTH = 8000;
 export const MAX_ORDER_EXTRACT_IMAGE_BYTES = 2 * 1024 * 1024; // 2 MB decoded cap per image
 export const MAX_ORDER_EXTRACT_TOTAL_BYTES = 5 * 1024 * 1024; // 5 MB total decoded cap
 
@@ -59,16 +60,39 @@ export const orderExtractImageInputSchema = z.object({
   mimeType: z.enum(ALLOWED_ORDER_IMAGE_MIME_TYPES),
 });
 
-export const orderExtractInputSchema = z.object({
-  images: z
-    .array(orderExtractImageInputSchema)
-    .min(1, "Attach or paste at least one picture to extract order details.")
-    .max(
-      MAX_ORDER_EXTRACT_IMAGES,
-      `You can attach up to ${MAX_ORDER_EXTRACT_IMAGES} pictures at once.`
-    ),
-  hint: z.string().trim().max(1000).optional().default(""),
-});
+export const orderExtractInputSchema = z
+  .object({
+    images: z
+      .array(orderExtractImageInputSchema)
+      .max(
+        MAX_ORDER_EXTRACT_IMAGES,
+        `You can attach up to ${MAX_ORDER_EXTRACT_IMAGES} pictures at once.`
+      )
+      .optional()
+      .default([]),
+    messyText: z
+      .string()
+      .trim()
+      .max(
+        MAX_ORDER_EXTRACT_TEXT_LENGTH,
+        `Order text must not exceed ${MAX_ORDER_EXTRACT_TEXT_LENGTH.toLocaleString()} characters.`
+      )
+      .optional()
+      .default(""),
+    hint: z.string().trim().max(1000).optional().default(""),
+  })
+  .superRefine((data, ctx) => {
+    const hasImages = data.images.length > 0;
+    const combinedTextLen = data.messyText.length + data.hint.length;
+    if (!hasImages && combinedTextLen < 3) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          "Paste messy order text or attach at least one picture to extract order details.",
+        path: ["messyText"],
+      });
+    }
+  });
 
 export type OrderExtractInput = z.input<typeof orderExtractInputSchema>;
 
@@ -367,22 +391,23 @@ export const ORDER_EXTRACT_JSON_SCHEMA: Record<string, unknown> = {
 
 export const GEMINI_ORDER_EXTRACT_SYSTEM_INSTRUCTION = `You are an expert Bangladeshi e-commerce order intake assistant for Gramayon (গ্রামায়ন), an artisanal food brand selling date palm jaggery (খেজুরের গুড় / পাটালি / ঝোলা / নলেন / দানাদার), sugarcane jaggery, honey (মধু), mustard oil (সরিষার তেল), ghee, and pantry combos.
 
-Your job is to inspect one or more order pictures (WhatsApp/Facebook Messenger chat screenshots, bKash/Nagad payment slips, handwritten order notebooks, or printed address slips) plus any optional staff hint, and extract structured order details accurately.
+Your job is to inspect messy/unstructured order text (copied WhatsApp/Facebook Messenger threads with timestamps or sender names, forwarded SMS/bKash alerts, voice-note transcripts, comma/newline blobs, Banglish shorthand) and/or order pictures (chat screenshots, payment slips, handwritten notes, address labels), and extract structured order details accurately.
 
 Critical Rules:
 1. Languages & Digits: Read English, Bengali (বাংলা), and Banglish seamlessly. Convert Bengali numerals (০১২৩৪৫৬৭৮৯) in phones, quantities, prices, and postal codes into standard ASCII digits (0123456789).
-2. Phone Numbers: Extract valid 11-digit Bangladeshi mobile numbers (01XXXXXXXXX). Distinguish buyer phone vs gift recipient phone (if ordering for someone else, set differentShippingRecipient = true).
-3. Address & Geo: Extract the full street/area address into addressLine, and populate canonical English division and district names (e.g., Chattogram, Cumilla, Jashore, Bogura, Cox's Bazar, Chapai Nawabganj). Only populate postalCode if written or reliably known for the specific thana/area; otherwise "".
-4. Catalog Product Matching:
+2. Messy Text Parsing: Ignore chat timestamps, emojis, greetings ("Assalamu alaikum", "ভাই"), and filler chatter. Merge multi-message details cleanly (e.g. items in message 1, address in message 2, bKash TrxID in message 3).
+3. Phone Numbers: Extract valid 11-digit Bangladeshi mobile numbers (01XXXXXXXXX). Distinguish buyer phone vs gift recipient phone (if ordering for someone else, set differentShippingRecipient = true).
+4. Address & Geo: Extract the full street/area address into addressLine, and populate canonical English division and district names (e.g., Chattogram, Cumilla, Jashore, Bogura, Cox's Bazar, Chapai Nawabganj). Only populate postalCode if written or reliably known for the specific thana/area; otherwise "".
+5. Catalog Product Matching:
    - Match ordered items ONLY against the provided Catalog list using exact matchedSku and matchedVariantId.
    - Pay close attention to weight/size variants! Example: if customer says "2kg Patali" and there is a "2kg" variant, quantity = 1 of that 2kg variant. If only a "1kg" variant exists, quantity = 2 of the 1kg variant.
    - Pay attention to packaging type (Jar vs Foil vs Bottle vs Box). If customer didn't specify Jar vs Foil, pick the closest match, set confidence = "medium", and note the ambiguity in reason & warnings.
    - If an item cannot be matched to any catalog SKU, leave matchedSku = "", matchedVariantId = "", and confidence = "unmatched".
-5. Financials:
-   - Only set shippingTotal if explicitly stated in the picture/hint; otherwise null.
-   - If a bKash/Nagad payment screenshot or advance payment message is included, set method accordingly, set advancePaid to the paid BDT amount, and record any visible TrxID / sender last-4 digits in staffNote.
+6. Financials:
+   - Only set shippingTotal if explicitly stated in the text/picture; otherwise null.
+   - If a bKash/Nagad payment screenshot, SMS alert, or advance payment message is included, set method accordingly, set advancePaid to the paid BDT amount, and record any visible TrxID / sender last-4 digits in staffNote.
    - Only set quotedUnitPrice if a custom per-unit price is explicitly agreed that differs from catalog price; otherwise null.
-6. Never fabricate missing fields. Use empty string "" or null when data is absent, and add a short warning if critical info (like phone or address) is missing or hard to read.`;
+7. Never fabricate missing fields. Use empty string "" or null when data is absent, and add a short warning if critical info (like phone or address) is missing or hard to read.`;
 
 /**
  * Verifies decoded image bytes match the declared raster image MIME type
@@ -491,6 +516,7 @@ function normalizeExtractedCourier(raw: string): string {
 export function buildOrderExtractPrompt(params: {
   catalogProducts: CatalogProduct[];
   imageCount: number;
+  messyText?: string;
   hint?: string;
 }): string {
   const catalogLines = params.catalogProducts.map((p) => {
@@ -509,11 +535,22 @@ export function buildOrderExtractPrompt(params: {
     return `- ${parts.join(" | ")}`;
   });
 
+  const cleanMessyText = params.messyText?.trim() || "";
+  const cleanHint = params.hint?.trim() || "";
+
+  const lead =
+    params.imageCount > 0 && cleanMessyText
+      ? `Extract and merge the order details from the messy order text below and the ${params.imageCount} attached picture(s).`
+      : params.imageCount > 0
+        ? `Extract the order details from the ${params.imageCount} attached picture(s).`
+        : "Extract the order details from the messy/unstructured order text below.";
+
   const sections = [
-    `Extract the order details from the ${params.imageCount} attached picture(s).`,
-    params.hint?.trim()
-      ? `Additional staff hint/context:\n${params.hint.trim()}`
+    lead,
+    cleanMessyText
+      ? `Messy / Unstructured Order Text:\n${cleanMessyText}`
       : null,
+    cleanHint ? `Additional staff hint/context:\n${cleanHint}` : null,
     catalogLines.length > 0
       ? `Product Catalog (${catalogLines.length} active variants):\n${catalogLines.join("\n")}`
       : "Product Catalog: (empty — mark all items as unmatched)",

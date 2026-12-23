@@ -1744,10 +1744,13 @@ export function OrderFormDialog({
                     size="sm"
                     variant="outline"
                     onClick={() => setIsAiExtractOpen(true)}
-                    className="h-8 gap-1.5 text-xs border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 cursor-pointer"
+                    className="h-9 sm:h-8 gap-1.5 text-xs border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 cursor-pointer"
                   >
-                    <Sparkles className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
-                    Fill from Picture (AI)
+                    <Sparkles
+                      aria-hidden="true"
+                      className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400"
+                    />
+                    Fill with AI (Text / Picture)
                   </Button>
                 )}
                 <form.Subscribe selector={(state) => state.values.order_date}>

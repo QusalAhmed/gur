@@ -7,9 +7,11 @@ import {
   AlertTriangle,
   Check,
   ClipboardPaste,
+  FileText,
   ImagePlus,
   Loader2,
   PackagePlus,
+  RotateCcw,
   Sparkles,
   Trash2,
   Upload,
@@ -43,6 +45,7 @@ import {
   ALLOWED_ORDER_IMAGE_MIME_TYPES,
   MAX_ORDER_EXTRACT_IMAGES,
   MAX_ORDER_EXTRACT_IMAGE_BYTES,
+  MAX_ORDER_EXTRACT_TEXT_LENGTH,
   type AllowedOrderImageMimeType,
   type NormalizedExtractedOrder,
   type NormalizedExtractedOrderItem,
@@ -186,10 +189,13 @@ export function GeminiOrderExtractDialog({
         <ResponsiveDialogHeader className="px-4 pt-4 pb-3 sm:px-6 border-b shrink-0 bg-card text-left">
           <div className="pr-8">
             <ResponsiveDialogTitle className="flex flex-wrap items-center gap-2 text-base sm:text-lg">
-              <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-400 shrink-0">
+              <span
+                aria-hidden="true"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-400 shrink-0"
+              >
                 <Sparkles className="h-4 w-4" />
               </span>
-              <span>Fill Order from Picture (AI)</span>
+              <span>Fill Order with AI (Text / Picture)</span>
               <Badge
                 variant="outline"
                 className="text-[10px] font-mono border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
@@ -198,12 +204,9 @@ export function GeminiOrderExtractDialog({
               </Badge>
             </ResponsiveDialogTitle>
             <ResponsiveDialogDescription className="text-xs mt-1">
-              Upload, drag &amp; drop, or press{" "}
-              <kbd className="px-1.5 py-0.5 text-[10px] rounded border bg-muted font-mono">
-                Ctrl+V
-              </kbd>{" "}
-              to paste up to {MAX_ORDER_EXTRACT_IMAGES} screenshots (WhatsApp/FB chats,
-              bKash slips, handwritten notes). Images are discarded after extraction.
+              Paste messy chat/SMS/order text, drop or paste up to{" "}
+              {MAX_ORDER_EXTRACT_IMAGES} screenshots, or combine both. Inputs are
+              never stored after extraction.
             </ResponsiveDialogDescription>
           </div>
         </ResponsiveDialogHeader>
@@ -234,6 +237,8 @@ function GeminiOrderExtractBody({
   onApply,
 }: Omit<GeminiOrderExtractDialogProps, "open">) {
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
+  const messyTextRef = React.useRef<HTMLTextAreaElement | null>(null);
+  const [messyText, setMessyText] = React.useState("");
   const [pictures, setPictures] = React.useState<AttachedOrderPicture[]>([]);
   const picturesRef = React.useRef<AttachedOrderPicture[]>([]);
   const [hint, setHint] = React.useState("");
@@ -340,9 +345,43 @@ function GeminiOrderExtractBody({
     });
   };
 
+  const handlePasteMessyText = async () => {
+    setErrorMessage(null);
+    if (!navigator.clipboard?.readText) {
+      messyTextRef.current?.focus();
+      toast.info("Clipboard button unavailable — press Ctrl+V inside the text box.");
+      return;
+    }
+    try {
+      const clipText = await navigator.clipboard.readText();
+      const trimmed = clipText.trim();
+      if (!trimmed) {
+        messyTextRef.current?.focus();
+        toast.info("Clipboard has no plain text (if you copied a screenshot, press Ctrl+V).");
+        return;
+      }
+      setMessyText((prev) => {
+        const next = prev.trim() ? `${prev.trim()}\n\n${trimmed}` : trimmed;
+        return next.slice(0, MAX_ORDER_EXTRACT_TEXT_LENGTH);
+      });
+      toast.success("Pasted text from clipboard.");
+      messyTextRef.current?.focus();
+    } catch {
+      messyTextRef.current?.focus();
+      toast.info("Browser blocked clipboard read — press Ctrl+V inside the text box.");
+    }
+  };
+
+  const canExtract =
+    pictures.length > 0 ||
+    messyText.trim().length >= 3 ||
+    hint.trim().length >= 3;
+
   const handleExtract = async () => {
-    if (pictures.length === 0) {
-      setErrorMessage("Please upload, drop, or paste at least one picture.");
+    if (!canExtract) {
+      setErrorMessage(
+        "Paste messy order text or upload/paste at least one picture."
+      );
       return;
     }
 
@@ -356,12 +395,13 @@ function GeminiOrderExtractBody({
           data: p.base64Data,
           mimeType: p.mimeType,
         })),
+        messyText,
         hint,
       });
 
       if (!result.success || !result.data) {
         setErrorMessage(
-          result.error || "Failed to extract order details from picture(s)."
+          result.error || "Failed to extract order details."
         );
         setIsMissingKey(result.code === "MISSING_API_KEY");
         return;
@@ -541,99 +581,187 @@ function GeminiOrderExtractBody({
     <>
 
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-6 py-4 space-y-4">
-          {/* Dropzone & Attached Pictures */}
-          <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              setIsDragging(true);
-            }}
-            onDragLeave={(e) => {
-              e.preventDefault();
-              setIsDragging(false);
-            }}
-            onDrop={(e) => {
-              e.preventDefault();
-              setIsDragging(false);
-              const dropped = Array.from(e.dataTransfer.files || []).filter((f) =>
-                f.type.startsWith("image/")
-              );
-              void addFiles(dropped);
-            }}
-            className={cn(
-              "rounded-xl border-2 border-dashed transition-colors p-4 space-y-3",
-              isDragging
-                ? "border-amber-500 bg-amber-500/10"
-                : "border-border bg-muted/20 hover:border-amber-500/50"
-            )}
-          >
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/jpeg,image/png,image/webp,image/gif"
-              multiple
-              className="hidden"
-              onChange={(e) => {
-                const selected = Array.from(e.target.files || []);
-                void addFiles(selected);
-                e.target.value = "";
-              }}
-            />
+          {/* Unified Dual-Input Grid: Messy Text + Pictures */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch">
+            {/* Messy Text Paste Box */}
+            <div className="lg:col-span-7 rounded-xl border bg-card p-3.5 flex flex-col gap-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Label
+                  htmlFor="ai_order_extract_messy_text"
+                  className="text-xs font-semibold text-foreground flex items-center gap-1.5"
+                >
+                  <FileText
+                    aria-hidden="true"
+                    className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0"
+                  />
+                  <span>Messy Order Text / Chat Paste</span>
+                </Label>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void handlePasteMessyText()}
+                    disabled={isExtracting}
+                    className="h-8 px-2.5 text-xs gap-1.5 cursor-pointer"
+                  >
+                    <ClipboardPaste aria-hidden="true" className="h-3.5 w-3.5" />
+                    Paste
+                  </Button>
+                  {messyText.length > 0 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setMessyText("")}
+                      disabled={isExtracting}
+                      aria-label="Clear messy text"
+                      className="h-8 px-2.5 text-xs gap-1 text-muted-foreground hover:text-destructive cursor-pointer"
+                    >
+                      <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />
+                      Clear
+                    </Button>
+                  )}
+                </div>
+              </div>
 
-            {pictures.length === 0 ? (
-              <div className="flex flex-col items-center justify-center text-center py-4 space-y-2.5">
-                <div className="h-11 w-11 rounded-full bg-amber-500/10 text-amber-600 flex items-center justify-center">
-                  <ImagePlus className="h-5 w-5" />
-                </div>
-                <div className="space-y-1">
-                  <p className="text-sm font-semibold text-foreground">
-                    Drop order screenshots or paste from clipboard
-                  </p>
-                  <p className="text-xs text-muted-foreground max-w-md">
-                    Supports English, বাংলা, and Banglish chat screenshots, payment
-                    confirmations, and handwritten order slips (max {MAX_ORDER_EXTRACT_IMAGES}{" "}
-                    pictures).
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <Textarea
+                ref={messyTextRef}
+                id="ai_order_extract_messy_text"
+                value={messyText}
+                onChange={(e) => setMessyText(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                    e.preventDefault();
+                    if (canExtract && !isExtracting && !isPreparingFiles) {
+                      void handleExtract();
+                    }
+                  }
+                }}
+                disabled={isExtracting}
+                maxLength={MAX_ORDER_EXTRACT_TEXT_LENGTH}
+                placeholder={
+                  "Paste any messy WhatsApp/Messenger thread, SMS, or notes here...\nExample:\nRahim Vai 01711-XXXXXX\nHouse 14, Rd 6, Mirpur 10, Dhaka\n2kg patali jar ar 1 ta jhola gur\n500 bkash advance pathaise TrxID 9AB123"
+                }
+                className="flex-1 min-h-[155px] sm:min-h-[180px] text-xs leading-relaxed resize-y bg-background"
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                <span>Supports বাংলা, Banglish &amp; English chat blobs</span>
+                <span className="font-mono">
+                  {messyText.length.toLocaleString()} /{" "}
+                  {MAX_ORDER_EXTRACT_TEXT_LENGTH.toLocaleString()} ·{" "}
+                  <kbd className="px-1 py-0.5 text-[10px] rounded border bg-muted">
+                    Ctrl+Enter
+                  </kbd>{" "}
+                  to extract
+                </span>
+              </div>
+            </div>
+
+            {/* Compact Pictures Dropzone */}
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={(e) => {
+                e.preventDefault();
+                setIsDragging(false);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragging(false);
+                const dropped = Array.from(e.dataTransfer.files || []).filter(
+                  (f) => f.type.startsWith("image/")
+                );
+                void addFiles(dropped);
+              }}
+              className={cn(
+                "lg:col-span-5 rounded-xl border-2 border-dashed transition-colors p-3.5 flex flex-col justify-between gap-2.5",
+                isDragging
+                  ? "border-amber-500 bg-amber-500/10"
+                  : "border-border bg-muted/20 hover:border-amber-500/50"
+              )}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <Label
+                  htmlFor="ai_order_extract_file_input"
+                  className="text-xs font-semibold text-foreground flex items-center gap-1.5"
+                >
+                  <ImagePlus
+                    aria-hidden="true"
+                    className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0"
+                  />
+                  <span>
+                    Pictures ({pictures.length}/{MAX_ORDER_EXTRACT_IMAGES})
+                  </span>
+                </Label>
+                {pictures.length > 0 && pictures.length < MAX_ORDER_EXTRACT_IMAGES && (
                   <Button
                     type="button"
                     size="sm"
                     variant="outline"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={isPreparingFiles || isExtracting}
-                    className="h-8 text-xs gap-1.5 cursor-pointer"
+                    className="h-8 px-2.5 text-xs gap-1.5 cursor-pointer"
                   >
-                    <Upload className="h-3.5 w-3.5" />
-                    Choose Picture(s)
+                    <ImagePlus aria-hidden="true" className="h-3.5 w-3.5" />
+                    Add
                   </Button>
-                  <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground px-2 py-1 rounded-md bg-background border">
-                    <ClipboardPaste className="h-3 w-3 text-amber-600" />
-                    or press Ctrl+V
-                  </span>
-                </div>
+                )}
               </div>
-            ) : (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-foreground">
-                    Attached Pictures ({pictures.length}/{MAX_ORDER_EXTRACT_IMAGES})
-                  </span>
-                  {pictures.length < MAX_ORDER_EXTRACT_IMAGES && (
+
+              <input
+                id="ai_order_extract_file_input"
+                ref={fileInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/gif"
+                multiple
+                className="sr-only"
+                onChange={(e) => {
+                  const selected = Array.from(e.target.files || []);
+                  void addFiles(selected);
+                  e.target.value = "";
+                }}
+              />
+
+              {pictures.length === 0 ? (
+                <div className="flex-1 flex flex-col items-center justify-center text-center py-4 space-y-2.5">
+                  <div
+                    aria-hidden="true"
+                    className="h-10 w-10 rounded-full bg-amber-500/10 text-amber-600 flex items-center justify-center"
+                  >
+                    <ImagePlus className="h-5 w-5" />
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-xs font-semibold text-foreground">
+                      Optional: Drop or paste screenshots
+                    </p>
+                    <p className="text-[11px] text-muted-foreground max-w-[240px]">
+                      Attach chat screenshots, bKash slips, or handwritten notes.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
                     <Button
                       type="button"
                       size="sm"
                       variant="outline"
                       onClick={() => fileInputRef.current?.click()}
                       disabled={isPreparingFiles || isExtracting}
-                      className="h-7 text-xs gap-1.5 cursor-pointer"
+                      className="h-8 px-3 text-xs gap-1.5 cursor-pointer"
                     >
-                      <ImagePlus className="h-3.5 w-3.5" />
-                      Add More
+                      <Upload aria-hidden="true" className="h-3.5 w-3.5" />
+                      Upload
                     </Button>
-                  )}
+                    <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground px-2 py-1 rounded-md bg-background border">
+                      <ClipboardPaste aria-hidden="true" className="h-3 w-3 text-amber-600" />
+                      Ctrl+V image
+                    </span>
+                  </div>
                 </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              ) : (
+                <div className="grid grid-cols-2 gap-2 flex-1 content-start">
                   {pictures.map((pic, index) => (
                     <div
                       key={pic.id}
@@ -643,16 +771,16 @@ function GeminiOrderExtractBody({
                       <img
                         src={pic.previewUrl}
                         alt={`Order picture ${index + 1}`}
-                        className="w-full h-28 object-cover bg-muted/40"
+                        className="w-full h-24 object-cover bg-muted/40"
                       />
                       <button
                         type="button"
                         onClick={() => handleRemovePicture(pic.id)}
                         disabled={isExtracting}
                         aria-label={`Remove picture ${index + 1}`}
-                        className="absolute top-1.5 right-1.5 h-6 w-6 rounded-full bg-background/90 border shadow-xs flex items-center justify-center text-muted-foreground hover:text-destructive cursor-pointer"
+                        className="absolute top-1.5 right-1.5 h-7 w-7 sm:h-6 sm:w-6 rounded-full bg-background/95 border shadow-xs flex items-center justify-center text-muted-foreground hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 cursor-pointer"
                       >
-                        <X className="h-3.5 w-3.5" />
+                        <X aria-hidden="true" className="h-3.5 w-3.5" />
                       </button>
                       <div className="px-2 py-1 border-t text-[10px] text-muted-foreground flex items-center justify-between gap-1">
                         <span className="truncate font-medium">#{index + 1}</span>
@@ -663,34 +791,45 @@ function GeminiOrderExtractBody({
                     </div>
                   ))}
                 </div>
-              </div>
-            )}
+              )}
 
-            {isPreparingFiles && (
-              <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground pt-1">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                Optimizing picture(s)...
-              </div>
-            )}
+              {isPreparingFiles && (
+                <div
+                  role="status"
+                  className="flex items-center justify-center gap-2 text-xs text-muted-foreground pt-1"
+                >
+                  <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+                  Optimizing picture(s)...
+                </div>
+              )}
+            </div>
           </div>
 
-          {/* Optional Hint */}
-          <div className="space-y-1.5">
+          {/* Slim Optional Staff Override / Extra Note */}
+          <div className="space-y-1">
             <Label
               htmlFor="ai_order_extract_hint"
               className="text-xs font-medium text-foreground"
             >
-              Optional Context / Staff Hint
+              Extra Staff Instruction / Channel Override (Optional)
             </Label>
-            <Textarea
+            <Input
               id="ai_order_extract_hint"
-              rows={2}
               value={hint}
               onChange={(e) => setHint(e.target.value)}
               disabled={isExtracting}
-              placeholder="e.g. Facebook Messenger order, customer paid 500 tk advance via bKash, or extra item not shown in screenshot..."
-              className="text-xs leading-relaxed"
+              placeholder="e.g. Channel is Facebook, deliver via Steadfast, or 500 tk advance confirmed..."
+              className="h-9 text-xs"
             />
+          </div>
+
+          {/* Live status announcement for accessibility */}
+          <div aria-live="polite" className="sr-only">
+            {isExtracting
+              ? "Extracting order details with Gemini AI."
+              : draft
+                ? `Extracted order details with ${draft.items.length} item lines.`
+                : errorMessage || ""}
           </div>
 
           {/* Error Banner */}
@@ -902,25 +1041,43 @@ function GeminiOrderExtractBody({
                   </label>
                   {draft.differentShippingRecipient && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pl-6">
-                      <Input
-                        value={draft.shippingRecipientName}
-                        onChange={(e) =>
-                          updateDraftField(
-                            "shippingRecipientName",
-                            e.target.value
-                          )
-                        }
-                        placeholder="Recipient name"
-                        className="h-8 text-xs"
-                      />
-                      <Input
-                        value={draft.shippingPhone}
-                        onChange={(e) =>
-                          updateDraftField("shippingPhone", e.target.value)
-                        }
-                        placeholder="Recipient phone"
-                        className="h-8 text-xs font-mono"
-                      />
+                      <div className="space-y-1">
+                        <Label
+                          htmlFor="ai_preview_recipient_name"
+                          className="text-[11px]"
+                        >
+                          Recipient Name
+                        </Label>
+                        <Input
+                          id="ai_preview_recipient_name"
+                          value={draft.shippingRecipientName}
+                          onChange={(e) =>
+                            updateDraftField(
+                              "shippingRecipientName",
+                              e.target.value
+                            )
+                          }
+                          placeholder="Recipient name"
+                          className="h-8 text-xs"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label
+                          htmlFor="ai_preview_recipient_phone"
+                          className="text-[11px]"
+                        >
+                          Recipient Phone
+                        </Label>
+                        <Input
+                          id="ai_preview_recipient_phone"
+                          value={draft.shippingPhone}
+                          onChange={(e) =>
+                            updateDraftField("shippingPhone", e.target.value)
+                          }
+                          placeholder="Recipient phone"
+                          className="h-8 text-xs font-mono"
+                        />
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1365,16 +1522,16 @@ function GeminiOrderExtractBody({
             variant={draft ? "outline" : "default"}
             size="sm"
             onClick={handleExtract}
-            disabled={isExtracting || isPreparingFiles || pictures.length === 0}
+            disabled={isExtracting || isPreparingFiles || !canExtract}
             className={cn(
-              "cursor-pointer",
+              "h-9 sm:h-8 cursor-pointer",
               !draft && "bg-amber-600 hover:bg-amber-700 text-white"
             )}
           >
             {isExtracting ? (
-              <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+              <Loader2 aria-hidden="true" className="h-3.5 w-3.5 mr-1.5 animate-spin" />
             ) : (
-              <Sparkles className="h-3.5 w-3.5 mr-1.5" />
+              <Sparkles aria-hidden="true" className="h-3.5 w-3.5 mr-1.5" />
             )}
             {isExtracting
               ? "Extracting..."
@@ -1387,9 +1544,9 @@ function GeminiOrderExtractBody({
               type="button"
               size="sm"
               onClick={handleApply}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+              className="h-9 sm:h-8 bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
             >
-              <Check className="h-3.5 w-3.5 mr-1.5" />
+              <Check aria-hidden="true" className="h-3.5 w-3.5 mr-1.5" />
               Apply to Order Form
             </Button>
           )}

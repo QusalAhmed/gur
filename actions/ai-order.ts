@@ -40,10 +40,10 @@ export interface ExtractOrderFromPicturesResult {
 
 /**
  * Server Action: Extracts structured customer, destination, catalog item,
- * payment, and note details from 1-4 order pictures (screenshots or handwritten
- * slips) using Gemini multimodal Interactions API (`gemini-4-hydrogen` primary
+ * payment, and note details from messy/unstructured order text and/or 1-4
+ * order pictures using Gemini Interactions API (`gemini-4-hydrogen` primary
  * with `gemini-3.5-flash-lite` fallback on transient 429/5xx errors).
- * Images are processed in-memory with `store: false` and never persisted.
+ * Inputs are processed in-memory with `store: false` and never persisted.
  */
 export async function extractOrderFromPicturesAction(
   rawInput: OrderExtractInput
@@ -71,7 +71,7 @@ export async function extractOrderFromPicturesAction(
       };
     }
 
-    const { images, hint } = parsedInput.data;
+    const { images, messyText, hint } = parsedInput.data;
     let totalDecodedBytes = 0;
 
     const cleanImages = images.map((img) => ({
@@ -104,20 +104,24 @@ export async function extractOrderFromPicturesAction(
     const promptText = buildOrderExtractPrompt({
       catalogProducts,
       imageCount: cleanImages.length,
+      messyText,
       hint,
     });
 
-    const interactionInput = [
-      { type: "text" as const, text: promptText },
-      ...cleanImages.map((img) => ({
-        type: "image" as const,
-        data: img.data,
-        mime_type: img.mimeType,
-      })),
-    ];
+    const hasImages = cleanImages.length > 0;
+    const interactionInput = hasImages
+      ? [
+          { type: "text" as const, text: promptText },
+          ...cleanImages.map((img) => ({
+            type: "image" as const,
+            data: img.data,
+            mime_type: img.mimeType,
+          })),
+        ]
+      : promptText;
 
-    // Multimodal image content blocks in Interactions API require v1beta
-    const client = createGeminiClient("v1beta");
+    // Multimodal image content blocks in Interactions API require v1beta; text-only uses default v1
+    const client = createGeminiClient(hasImages ? "v1beta" : undefined);
 
     let usedModel = DEFAULT_GEMINI_MODEL;
     let interaction;
