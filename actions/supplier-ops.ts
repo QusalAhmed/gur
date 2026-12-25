@@ -70,6 +70,12 @@ export interface HubPurchase {
   items: HubPurchaseItem[];
 }
 
+export interface HubPaymentAllocation {
+  purchaseId: string;
+  purchaseNumber: string;
+  allocatedAmount: number;
+}
+
 export interface HubPayment {
   id: string;
   paymentNumber: string;
@@ -77,6 +83,8 @@ export interface HubPayment {
   supplierName: string;
   purchaseId: string | null;
   purchaseNumber: string | null;
+  allocations: HubPaymentAllocation[];
+  unallocatedAmount: number;
   paymentDate: string;
   amount: number;
   paymentMethod: PaymentMethod;
@@ -187,7 +195,13 @@ export async function getSupplierHubDataAction(): Promise<{
       supabase
         .from("supplier_payments")
         .select(
-          "id, payment_number, supplier_id, purchase_id, payment_date, amount, payment_method, paid_by, reference, notes, status, void_reason, voided_at, created_at"
+          `
+          id, payment_number, supplier_id, purchase_id, payment_date, amount, payment_method,
+          paid_by, reference, notes, status, void_reason, voided_at, created_at,
+          supplier_payment_allocations (
+            id, payment_id, purchase_id, allocated_amount
+          )
+        `
         )
         .order("payment_date", { ascending: false })
         .order("created_at", { ascending: false })
@@ -254,10 +268,32 @@ export async function getSupplierHubDataAction(): Promise<{
     type PurchaseQueryRow = Database["public"]["Tables"]["supplier_purchases"]["Row"] & {
       supplier_purchase_items: PurchaseItemRow[] | null;
     };
+    type PaymentAllocationRow = Pick<
+      Database["public"]["Tables"]["supplier_payment_allocations"]["Row"],
+      "id" | "payment_id" | "purchase_id" | "allocated_amount"
+    >;
+    type PaymentQueryRow = Database["public"]["Tables"]["supplier_payments"]["Row"] & {
+      supplier_payment_allocations: PaymentAllocationRow[] | null;
+    };
 
+    const paymentRows = (payRes.data || []) as PaymentQueryRow[];
     const linkedPaidByPurchase = new Map<string, number>();
-    (payRes.data || []).forEach((pay) => {
-      if (pay.status === "active" && pay.purchase_id) {
+    paymentRows.forEach((pay) => {
+      if (pay.status !== "active") return;
+      const allocs = Array.isArray(pay.supplier_payment_allocations)
+        ? pay.supplier_payment_allocations
+        : [];
+      if (allocs.length > 0) {
+        allocs.forEach((alloc) => {
+          linkedPaidByPurchase.set(
+            alloc.purchase_id,
+            roundMoney(
+              (linkedPaidByPurchase.get(alloc.purchase_id) || 0) +
+                Number(alloc.allocated_amount || 0)
+            )
+          );
+        });
+      } else if (pay.purchase_id) {
         linkedPaidByPurchase.set(
           pay.purchase_id,
           roundMoney((linkedPaidByPurchase.get(pay.purchase_id) || 0) + Number(pay.amount || 0))
@@ -315,24 +351,71 @@ export async function getSupplierHubDataAction(): Promise<{
       };
     });
 
-    const payments: HubPayment[] = (payRes.data || []).map((pay) => ({
-      id: pay.id,
-      paymentNumber: pay.payment_number,
-      supplierId: pay.supplier_id,
-      supplierName: supplierNameMap.get(pay.supplier_id) || "Supplier",
-      purchaseId: pay.purchase_id,
-      purchaseNumber: pay.purchase_id ? purchaseNumberMap.get(pay.purchase_id) || null : null,
-      paymentDate: pay.payment_date,
-      amount: roundMoney(Number(pay.amount)),
-      paymentMethod: pay.payment_method,
-      paidBy: pay.paid_by,
-      reference: pay.reference,
-      notes: pay.notes,
-      status: pay.status === "voided" ? "voided" : "active",
-      voidReason: pay.void_reason,
-      voidedAt: pay.voided_at,
-      createdAt: pay.created_at,
-    }));
+    const purchaseDateMap = new Map<string, string>();
+    (purRes.data || []).forEach((p) => {
+      purchaseDateMap.set(p.id, p.purchase_date);
+    });
+
+    const payments: HubPayment[] = paymentRows.map((pay) => {
+      const rawAllocs = Array.isArray(pay.supplier_payment_allocations)
+        ? pay.supplier_payment_allocations
+        : [];
+      const amount = roundMoney(Number(pay.amount));
+      let allocations: HubPaymentAllocation[] = rawAllocs
+        .map((a) => ({
+          purchaseId: a.purchase_id,
+          purchaseNumber: purchaseNumberMap.get(a.purchase_id) || "Purchase",
+          allocatedAmount: roundMoney(Number(a.allocated_amount || 0)),
+        }))
+        .sort((a, b) => {
+          const dateDiff = (purchaseDateMap.get(a.purchaseId) || "").localeCompare(
+            purchaseDateMap.get(b.purchaseId) || ""
+          );
+          if (dateDiff !== 0) return dateDiff;
+          return a.purchaseNumber.localeCompare(b.purchaseNumber);
+        });
+
+      if (allocations.length === 0 && pay.purchase_id) {
+        allocations = [
+          {
+            purchaseId: pay.purchase_id,
+            purchaseNumber: purchaseNumberMap.get(pay.purchase_id) || "Purchase",
+            allocatedAmount: amount,
+          },
+        ];
+      }
+
+      const allocatedTotal = roundMoney(
+        allocations.reduce((sum, a) => sum + a.allocatedAmount, 0)
+      );
+      const unallocatedAmount = roundMoney(Math.max(0, amount - allocatedTotal));
+      const singleAlloc = allocations.length === 1 ? allocations[0] : null;
+
+      return {
+        id: pay.id,
+        paymentNumber: pay.payment_number,
+        supplierId: pay.supplier_id,
+        supplierName: supplierNameMap.get(pay.supplier_id) || "Supplier",
+        purchaseId: singleAlloc ? singleAlloc.purchaseId : pay.purchase_id,
+        purchaseNumber: singleAlloc
+          ? singleAlloc.purchaseNumber
+          : pay.purchase_id
+            ? purchaseNumberMap.get(pay.purchase_id) || null
+            : null,
+        allocations,
+        unallocatedAmount,
+        paymentDate: pay.payment_date,
+        amount,
+        paymentMethod: pay.payment_method,
+        paidBy: pay.paid_by,
+        reference: pay.reference,
+        notes: pay.notes,
+        status: pay.status === "voided" ? "voided" : "active",
+        voidReason: pay.void_reason,
+        voidedAt: pay.voided_at,
+        createdAt: pay.created_at,
+      };
+    });
 
     const mainProductIds = new Set((nonComboVarRes.data || []).map((v) => v.product_id));
     const products: CatalogProductOption[] = (prodRes.data || [])
@@ -756,10 +839,16 @@ export async function voidSupplierPurchaseAction(payload: {
   }
 }
 
+export interface SavePaymentAllocationInput {
+  purchaseId: string;
+  allocatedAmount: number;
+}
+
 export async function saveSupplierPaymentAction(payload: {
   id?: string;
   supplierId: string;
   purchaseId?: string | null;
+  allocations?: SavePaymentAllocationInput[];
   paymentDate: string;
   amount: number;
   paymentMethod?: PaymentMethod;
@@ -784,17 +873,48 @@ export async function saveSupplierPaymentAction(payload: {
       return { ok: false, message: "Payment amount must be greater than zero." };
     }
 
+    // Normalize allocations (explicit array takes precedence over legacy single purchaseId)
+    const cleanAllocMap = new Map<string, number>();
+    if (Array.isArray(payload.allocations)) {
+      for (const row of payload.allocations) {
+        if (!isValidUuid(row.purchaseId)) {
+          return { ok: false, message: "Invalid purchase ID in allocations." };
+        }
+        const allocAmt = roundMoney(Number(row.allocatedAmount));
+        if (!Number.isFinite(allocAmt) || allocAmt < 0) {
+          return { ok: false, message: "Allocated amount cannot be negative." };
+        }
+        if (allocAmt > 0) {
+          cleanAllocMap.set(
+            row.purchaseId,
+            roundMoney((cleanAllocMap.get(row.purchaseId) || 0) + allocAmt)
+          );
+        }
+      }
+    } else if (payload.purchaseId) {
+      cleanAllocMap.set(payload.purchaseId, amount);
+    }
+
+    const cleanAllocations: SavePaymentAllocationInput[] = Array.from(cleanAllocMap.entries()).map(
+      ([purchaseId, allocatedAmount]) => ({ purchaseId, allocatedAmount })
+    );
+    if (cleanAllocations.length === 0) {
+      return {
+        ok: false,
+        message: "Select at least one purchase with a positive allocated amount.",
+      };
+    }
+    const totalAllocated = roundMoney(
+      cleanAllocations.reduce((sum, a) => sum + a.allocatedAmount, 0)
+    );
+    if (totalAllocated > amount + 0.005) {
+      return {
+        ok: false,
+        message: "Total allocated amount cannot exceed the payment amount.",
+      };
+    }
+
     const supabase = getSupabaseAdmin();
-    const record = {
-      supplier_id: payload.supplierId,
-      purchase_id: payload.purchaseId || null,
-      payment_date: payload.paymentDate,
-      amount,
-      payment_method: (payload.paymentMethod || "cash") as PaymentMethod,
-      paid_by: payload.paidBy?.trim() || null,
-      reference: payload.reference?.trim() || null,
-      notes: payload.notes?.trim() || null,
-    };
 
     if (payload.id) {
       if (!isValidUuid(payload.id)) return { ok: false, message: "Invalid payment ID." };
@@ -807,15 +927,123 @@ export async function saveSupplierPaymentAction(payload: {
       if (existing.status === "voided") {
         return { ok: false, message: "Voided payments cannot be edited." };
       }
+    }
 
+    // Validate allocated purchases belong to this supplier, are active, and don't exceed due
+    if (cleanAllocations.length > 0) {
+      const targetPurchaseIds = cleanAllocations.map((a) => a.purchaseId);
+      const [{ data: targetPurchases, error: tpErr }, { data: existingAllocs, error: eaErr }] =
+        await Promise.all([
+          supabase
+            .from("supplier_purchases")
+            .select("id, purchase_number, supplier_id, total_amount, status")
+            .in("id", targetPurchaseIds),
+          supabase
+            .from("supplier_payment_allocations")
+            .select("payment_id, purchase_id, allocated_amount, supplier_payments!inner(status)")
+            .in("purchase_id", targetPurchaseIds),
+        ]);
+
+      if (tpErr) return { ok: false, message: mapDatabaseError(tpErr).message };
+      if (eaErr) return { ok: false, message: mapDatabaseError(eaErr).message };
+
+      const purchaseById = new Map((targetPurchases || []).map((p) => [p.id, p]));
+      const otherActivePaidByPurchase = new Map<string, number>();
+
+      for (const row of existingAllocs || []) {
+        const payMeta = Array.isArray(row.supplier_payments)
+          ? row.supplier_payments[0]
+          : row.supplier_payments;
+        if (payMeta?.status !== "active") continue;
+        if (payload.id && row.payment_id === payload.id) continue;
+        otherActivePaidByPurchase.set(
+          row.purchase_id,
+          roundMoney(
+            (otherActivePaidByPurchase.get(row.purchase_id) || 0) +
+              Number(row.allocated_amount || 0)
+          )
+        );
+      }
+
+      for (const alloc of cleanAllocations) {
+        const pur = purchaseById.get(alloc.purchaseId);
+        if (!pur || pur.supplier_id !== payload.supplierId) {
+          return {
+            ok: false,
+            message: "Selected purchase does not belong to this supplier.",
+          };
+        }
+        if (pur.status !== "active") {
+          return {
+            ok: false,
+            message: `Purchase ${pur.purchase_number} is voided and cannot be paid.`,
+          };
+        }
+        const total = roundMoney(Number(pur.total_amount || 0));
+        const otherPaid = otherActivePaidByPurchase.get(alloc.purchaseId) || 0;
+        const maxDue = roundMoney(Math.max(0, total - otherPaid));
+        if (alloc.allocatedAmount > maxDue + 0.005) {
+          return {
+            ok: false,
+            message: `Allocated amount for ${pur.purchase_number} exceeds remaining due (${maxDue.toFixed(2)}).`,
+          };
+        }
+      }
+    }
+
+    const record = {
+      supplier_id: payload.supplierId,
+      purchase_id: cleanAllocations.length === 1 ? cleanAllocations[0].purchaseId : null,
+      payment_date: payload.paymentDate,
+      amount,
+      payment_method: (payload.paymentMethod || "cash") as PaymentMethod,
+      paid_by: payload.paidBy?.trim() || null,
+      reference: payload.reference?.trim() || null,
+      notes: payload.notes?.trim() || null,
+    };
+
+    let paymentId = payload.id;
+    if (paymentId) {
       const { error } = await supabase
         .from("supplier_payments")
         .update(record)
-        .eq("id", payload.id);
+        .eq("id", paymentId);
       if (error) return { ok: false, message: mapDatabaseError(error).message };
 
+      // Sync allocations cleanly: upsert current ones, remove unselected ones
+      const keepIds = new Set(cleanAllocations.map((a) => a.purchaseId));
+      const { data: prevAllocs } = await supabase
+        .from("supplier_payment_allocations")
+        .select("id, purchase_id")
+        .eq("payment_id", paymentId);
+
+      if (cleanAllocations.length > 0) {
+        const { error: upsErr } = await supabase
+          .from("supplier_payment_allocations")
+          .upsert(
+            cleanAllocations.map((a) => ({
+              payment_id: paymentId!,
+              purchase_id: a.purchaseId,
+              allocated_amount: a.allocatedAmount,
+            })),
+            { onConflict: "payment_id,purchase_id" }
+          );
+        if (upsErr) return { ok: false, message: mapDatabaseError(upsErr).message };
+      }
+
+      const staleIds = (prevAllocs || [])
+        .filter((r) => !keepIds.has(r.purchase_id))
+        .map((r) => r.id);
+      if (staleIds.length > 0) {
+        const { error: delErr } = await supabase
+          .from("supplier_payment_allocations")
+          .delete()
+          .in("id", staleIds);
+        if (delErr) return { ok: false, message: mapDatabaseError(delErr).message };
+      }
+
       revalidatePath("/admin/suppliers");
-      return { ok: true, paymentId: payload.id };
+      return { ok: true, paymentId };
     }
 
     const { data, error } = await supabase
@@ -830,9 +1058,28 @@ export async function saveSupplierPaymentAction(payload: {
     if (error || !data) {
       return { ok: false, message: mapDatabaseError(error).message };
     }
+    paymentId = data.id;
+
+    if (cleanAllocations.length > 0) {
+      const { error: allocErr } = await supabase
+        .from("supplier_payment_allocations")
+        .insert(
+          cleanAllocations.map((a) => ({
+            payment_id: paymentId!,
+            purchase_id: a.purchaseId,
+            allocated_amount: a.allocatedAmount,
+          }))
+        );
+      if (allocErr) {
+        return {
+          ok: false,
+          message: `Payment saved, but purchase allocations failed: ${mapDatabaseError(allocErr).message}`,
+        };
+      }
+    }
 
     revalidatePath("/admin/suppliers");
-    return { ok: true, paymentId: data.id };
+    return { ok: true, paymentId };
   } catch (err: unknown) {
     return { ok: false, message: mapDatabaseError(err).message };
   }

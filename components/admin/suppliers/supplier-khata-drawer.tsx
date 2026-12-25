@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Banknote, Pencil, Phone, Plus, MapPin } from "lucide-react";
+import { Banknote, CheckCheck, Pencil, Phone, Plus, MapPin } from "lucide-react";
 import {
   Sheet,
   SheetContent,
@@ -24,8 +24,10 @@ import { formatBDT } from "@/lib/admin-format";
 import {
   buildSupplierKhata,
   getBalanceStatus,
+  roundMoney,
   SUPPLIER_TYPE_LABELS,
 } from "@/lib/supplier-ledger";
+import { PaymentAllocationChips } from "./payment-allocation-chips";
 
 interface SupplierKhataDrawerProps {
   open: boolean;
@@ -35,6 +37,7 @@ interface SupplierKhataDrawerProps {
   payments: HubPayment[];
   onRecordPurchase: (supplierId: string) => void;
   onRecordPayment: (supplierId: string) => void;
+  onPayAllDue?: (supplierId: string) => void;
   onEditSupplier: (supplier: HubSupplier) => void;
 }
 
@@ -46,8 +49,20 @@ export function SupplierKhataDrawer({
   payments,
   onRecordPurchase,
   onRecordPayment,
+  onPayAllDue,
   onEditSupplier,
 }: SupplierKhataDrawerProps) {
+  const unpaidSummary = React.useMemo(() => {
+    if (!supplier) return { count: 0, totalDue: 0 };
+    const unpaid = purchases.filter(
+      (p) => p.supplierId === supplier.id && p.status === "active" && p.remainingDue > 0.005
+    );
+    return {
+      count: unpaid.length,
+      totalDue: roundMoney(unpaid.reduce((sum, p) => sum + p.remainingDue, 0)),
+    };
+  }, [supplier, purchases]);
+
   const khata = React.useMemo(() => {
     if (!supplier) return null;
     const supPurchases = purchases.filter((p) => p.supplierId === supplier.id);
@@ -79,6 +94,8 @@ export function SupplierKhataDrawer({
         method: pay.paymentMethod,
         paidBy: pay.paidBy,
         linkedPurchaseNumber: pay.purchaseNumber,
+        allocations: pay.allocations,
+        unallocatedAmount: pay.unallocatedAmount,
         notes: pay.notes,
         status: pay.status,
       }))
@@ -169,15 +186,26 @@ export function SupplierKhataDrawer({
               className="h-8 w-full sm:w-auto text-xs bg-amber-700 hover:bg-amber-800 text-white"
               onClick={() => onRecordPurchase(supplier.id)}
             >
-              <Plus className="h-3.5 w-3.5 mr-1" /> Record Purchase
+              <Plus className="h-3.5 w-3.5 mr-1" aria-hidden="true" /> Record Purchase
             </Button>
             <Button
               size="sm"
               className="h-8 w-full sm:w-auto text-xs bg-emerald-700 hover:bg-emerald-800 text-white"
               onClick={() => onRecordPayment(supplier.id)}
             >
-              <Banknote className="h-3.5 w-3.5 mr-1" /> Pay Cash
+              <Banknote className="h-3.5 w-3.5 mr-1" aria-hidden="true" /> Pay Cash
             </Button>
+            {onPayAllDue && unpaidSummary.count > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="col-span-2 sm:col-span-1 h-8 w-full sm:w-auto text-xs text-emerald-700 dark:text-emerald-400 border-emerald-600/30 hover:bg-emerald-500/10"
+                onClick={() => onPayAllDue(supplier.id)}
+              >
+                <CheckCheck className="h-3.5 w-3.5 mr-1" aria-hidden="true" />
+                Pay All Due ({unpaidSummary.count} · {formatBDT(unpaidSummary.totalDue)})
+              </Button>
+            )}
           </div>
         </SheetHeader>
 
@@ -221,6 +249,15 @@ export function SupplierKhataDrawer({
                           <p className="font-medium text-foreground leading-snug">
                             {entry.description}
                           </p>
+                          {entry.kind === "payment" &&
+                            ((entry.allocations && entry.allocations.length > 0) ||
+                              (entry.unallocatedAmount ?? 0) > 0.005) && (
+                              <PaymentAllocationChips
+                                allocations={entry.allocations}
+                                unallocatedAmount={entry.unallocatedAmount}
+                                compact
+                              />
+                            )}
                           {entry.meta && (
                             <p className="text-[11px] text-muted-foreground mt-0.5">{entry.meta}</p>
                           )}

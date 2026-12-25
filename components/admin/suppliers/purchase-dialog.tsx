@@ -39,7 +39,7 @@ import {
   saveSupplierPurchaseAction,
 } from "@/actions/supplier-ops";
 import { formatBDT } from "@/lib/admin-format";
-import { computePurchaseTotals, roundMoney, todayDhakaIso } from "@/lib/supplier-ledger";
+import { computePurchaseTotals, roundMoney } from "@/lib/supplier-ledger";
 import {
   PurchaseLineFormValue,
   supplierPurchaseFormSchema,
@@ -177,7 +177,7 @@ function PurchaseFormBody({
   const initialValues = React.useMemo<SupplierPurchaseFormValues>(
     () => ({
       supplierId: purchase?.supplierId || defaultSupplierId || "",
-      purchaseDate: purchase?.purchaseDate || todayDhakaIso(),
+      purchaseDate: purchase?.purchaseDate || "",
       items:
         purchase && purchase.items.length > 0
           ? purchase.items.map((it) => {
@@ -377,6 +377,8 @@ function PurchaseFormBody({
                   <Input
                     id="pur-date"
                     type="date"
+                    required
+                    aria-required="true"
                     value={field.state.value}
                     onChange={(e) => field.handleChange(e.target.value)}
                     onBlur={field.handleBlur}

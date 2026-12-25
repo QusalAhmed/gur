@@ -104,6 +104,66 @@ export function computePurchaseSettlement(
   };
 }
 
+export interface PurchaseAllocationCandidate {
+  purchaseId: string;
+  purchaseDate: string;
+  createdAt?: string;
+  remainingDue: number;
+}
+
+export interface PurchaseAllocationResult {
+  purchaseId: string;
+  allocatedAmount: number;
+}
+
+/**
+ * Allocates a payment amount across selected purchases oldest-first (FIFO),
+ * capping each purchase at its remaining due. Any leftover amount stays
+ * unallocated as supplier advance credit.
+ */
+export function allocatePaymentFifo(
+  paymentAmount: number,
+  purchases: PurchaseAllocationCandidate[]
+): {
+  allocations: PurchaseAllocationResult[];
+  allocatedTotal: number;
+  unallocatedAmount: number;
+} {
+  const sorted = [...purchases].sort((a, b) => {
+    const dateDiff = a.purchaseDate.localeCompare(b.purchaseDate);
+    if (dateDiff !== 0) return dateDiff;
+    const createdDiff = (a.createdAt || "").localeCompare(b.createdAt || "");
+    if (createdDiff !== 0) return createdDiff;
+    return a.purchaseId.localeCompare(b.purchaseId);
+  });
+
+  let remaining = roundMoney(Math.max(0, Number(paymentAmount) || 0));
+  let allocatedTotal = 0;
+
+  const allocations: PurchaseAllocationResult[] = sorted.map((p) => {
+    const due = roundMoney(Math.max(0, Number(p.remainingDue) || 0));
+    const allocatedAmount = remaining > 0 && due > 0 ? roundMoney(Math.min(remaining, due)) : 0;
+    remaining = roundMoney(Math.max(0, remaining - allocatedAmount));
+    allocatedTotal = roundMoney(allocatedTotal + allocatedAmount);
+    return {
+      purchaseId: p.purchaseId,
+      allocatedAmount,
+    };
+  });
+
+  return {
+    allocations,
+    allocatedTotal,
+    unallocatedAmount: remaining,
+  };
+}
+
+export interface KhataAllocationDetail {
+  purchaseId: string;
+  purchaseNumber: string;
+  allocatedAmount: number;
+}
+
 export interface KhataPurchaseInput {
   id: string;
   number: string;
@@ -124,6 +184,8 @@ export interface KhataPaymentInput {
   method: string;
   paidBy?: string | null;
   linkedPurchaseNumber?: string | null;
+  allocations?: KhataAllocationDetail[];
+  unallocatedAmount?: number;
   notes?: string | null;
   status: SupplierLedgerStatus;
 }
@@ -139,6 +201,8 @@ export interface KhataEntry {
   credit: number; // reduces payable due (cash payment)
   runningBalance: number;
   status: SupplierLedgerStatus;
+  allocations?: KhataAllocationDetail[];
+  unallocatedAmount?: number;
 }
 
 export function buildSupplierKhata(
@@ -167,6 +231,8 @@ export function buildSupplierKhata(
     debit: number;
     credit: number;
     status: SupplierLedgerStatus;
+    allocations?: KhataAllocationDetail[];
+    unallocatedAmount?: number;
   };
 
   const events: RawEvent[] = [
@@ -184,22 +250,42 @@ export function buildSupplierKhata(
       credit: 0,
       status: p.status,
     })),
-    ...payments.map((pay) => ({
-      sortDate: pay.date,
-      sortOrder: 1,
-      sortCreated: pay.createdAt,
-      kind: "payment" as const,
-      id: pay.id,
-      refNumber: pay.number,
-      date: pay.date,
-      description: pay.linkedPurchaseNumber
-        ? `Cash payment (${pay.linkedPurchaseNumber})`
-        : `${pay.method === "cash" ? "Cash" : pay.method} payment`,
-      meta: [pay.paidBy ? `Paid by ${pay.paidBy}` : null, pay.notes || null].filter(Boolean).join(" · ") || null,
-      debit: 0,
-      credit: roundMoney(pay.amount),
-      status: pay.status,
-    })),
+    ...payments.map((pay) => {
+      const allocs = pay.allocations || [];
+      const methodLabel = pay.method === "cash" ? "Cash" : pay.method.replace("_", " ");
+      const unalloc = roundMoney(Math.max(0, Number(pay.unallocatedAmount || 0)));
+      let description: string;
+      if (allocs.length > 1) {
+        description = `${methodLabel} payment (${allocs.length} purchases)`;
+      } else if (allocs.length === 1 && unalloc <= 0.005) {
+        description = `${methodLabel} payment (${allocs[0].purchaseNumber})`;
+      } else if (allocs.length === 1) {
+        description = `${methodLabel} payment (${allocs[0].purchaseNumber} + advance)`;
+      } else if (pay.linkedPurchaseNumber) {
+        description = `${methodLabel} payment (${pay.linkedPurchaseNumber})`;
+      } else {
+        description = `${methodLabel} payment`;
+      }
+      return {
+        sortDate: pay.date,
+        sortOrder: 1,
+        sortCreated: pay.createdAt,
+        kind: "payment" as const,
+        id: pay.id,
+        refNumber: pay.number,
+        date: pay.date,
+        description,
+        meta:
+          [pay.paidBy ? `Paid by ${pay.paidBy}` : null, pay.notes || null]
+            .filter(Boolean)
+            .join(" · ") || null,
+        debit: 0,
+        credit: roundMoney(pay.amount),
+        status: pay.status,
+        allocations: allocs,
+        unallocatedAmount: unalloc,
+      };
+    }),
   ];
 
   events.sort((a, b) => {
@@ -246,6 +332,8 @@ export function buildSupplierKhata(
       credit: ev.credit,
       runningBalance: running,
       status: ev.status,
+      allocations: ev.allocations,
+      unallocatedAmount: ev.unallocatedAmount,
     });
   }
 
@@ -256,18 +344,4 @@ export function buildSupplierKhata(
     totalPaid,
     netBalance: running,
   };
-}
-
-/** Returns today's YYYY-MM-DD calendar date in Asia/Dhaka timezone. */
-export function todayDhakaIso(): string {
-  try {
-    return new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Asia/Dhaka",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(new Date());
-  } catch {
-    return new Date().toISOString().slice(0, 10);
-  }
 }

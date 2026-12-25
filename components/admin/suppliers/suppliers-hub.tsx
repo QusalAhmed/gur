@@ -56,6 +56,7 @@ import {
 import { SupplierFormDialog } from "./supplier-form-dialog";
 import { PurchaseDialog } from "./purchase-dialog";
 import { PaymentDialog } from "./payment-dialog";
+import { PaymentAllocationChips } from "./payment-allocation-chips";
 import { SupplierKhataDrawer } from "./supplier-khata-drawer";
 
 const EMPTY_HUB_DATA: SupplierHubData = {
@@ -93,6 +94,7 @@ export function SuppliersHub() {
   const [defaultPaymentSupplierId, setDefaultPaymentSupplierId] = React.useState<string | undefined>();
   const [defaultPaymentPurchaseId, setDefaultPaymentPurchaseId] = React.useState<string | undefined>();
   const [defaultPaymentAmount, setDefaultPaymentAmount] = React.useState<number | undefined>();
+  const [defaultPaymentSelectAll, setDefaultPaymentSelectAll] = React.useState(false);
 
   const [khataSupplierId, setKhataSupplierId] = React.useState<string | null>(null);
   const [voidTarget, setVoidTarget] = React.useState<{
@@ -226,12 +228,13 @@ export function SuppliersHub() {
 
   const openPaymentFor = (
     supplierId?: string,
-    opts?: { purchaseId?: string; amount?: number }
+    opts?: { purchaseId?: string; amount?: number; selectAll?: boolean }
   ) => {
     setEditingPayment(null);
     setDefaultPaymentSupplierId(supplierId);
     setDefaultPaymentPurchaseId(opts?.purchaseId);
     setDefaultPaymentAmount(opts?.amount);
+    setDefaultPaymentSelectAll(Boolean(opts?.selectAll));
     setPaymentDialogOpen(true);
   };
 
@@ -668,16 +671,22 @@ export function SuppliersHub() {
                 {pay.paidBy && (
                   <span className="text-muted-foreground">by {pay.paidBy}</span>
                 )}
-                {pay.purchaseNumber ? (
-                  <span className="font-mono text-[11px] text-muted-foreground">
-                    for {pay.purchaseNumber}
-                  </span>
-                ) : (
-                  <span className="text-[11px] text-muted-foreground">
-                    General / Advance
-                  </span>
+                {pay.allocations.length <= 1 && pay.unallocatedAmount <= 0.005 && (
+                  <PaymentAllocationChips
+                    allocations={pay.allocations}
+                    unallocatedAmount={pay.unallocatedAmount}
+                    legacyPurchaseNumber={pay.purchaseNumber}
+                  />
                 )}
               </div>
+              {(pay.allocations.length > 1 ||
+                (pay.allocations.length === 1 && pay.unallocatedAmount > 0.005)) && (
+                <PaymentAllocationChips
+                  allocations={pay.allocations}
+                  unallocatedAmount={pay.unallocatedAmount}
+                  legacyPurchaseNumber={pay.purchaseNumber}
+                />
+              )}
               {pay.reference && (
                 <p className="font-mono text-[11px] text-muted-foreground">
                   Ref: {pay.reference}
@@ -736,6 +745,7 @@ export function SuppliersHub() {
                     setDefaultPaymentSupplierId(undefined);
                     setDefaultPaymentPurchaseId(undefined);
                     setDefaultPaymentAmount(undefined);
+                    setDefaultPaymentSelectAll(false);
                     setPaymentDialogOpen(true);
                   }}
                 >
@@ -1346,6 +1356,7 @@ export function SuppliersHub() {
             defaultSupplierId={defaultPaymentSupplierId}
             defaultPurchaseId={defaultPaymentPurchaseId}
             defaultAmount={defaultPaymentAmount}
+            defaultSelectAll={defaultPaymentSelectAll}
             payment={editingPayment}
           />
 
@@ -1357,6 +1368,7 @@ export function SuppliersHub() {
             payments={hub.payments}
             onRecordPurchase={(id) => openPurchaseFor(id)}
             onRecordPayment={(id) => openPaymentFor(id)}
+            onPayAllDue={(id) => openPaymentFor(id, { selectAll: true })}
             onEditSupplier={(s) => {
               setEditingSupplier(s);
               setSupplierDialogOpen(true);

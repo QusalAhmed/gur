@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { computePurchaseTotals } from "@/lib/supplier-ledger";
+import { computePurchaseTotals, roundMoney } from "@/lib/supplier-ledger";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -55,6 +55,7 @@ export const supplierPurchaseFormSchema = z
     purchaseDate: z
       .string()
       .trim()
+      .min(1, "Select a purchase date.")
       .regex(ISO_DATE_REGEX, "Choose a valid purchase date."),
     items: z
       .array(purchaseLineSchema)
@@ -106,50 +107,104 @@ export const supplierPurchaseFormSchema = z
 export type PurchaseLineFormValue = z.infer<typeof purchaseLineSchema>;
 export type SupplierPurchaseFormValues = z.infer<typeof supplierPurchaseFormSchema>;
 
-export const supplierPaymentFormSchema = z.object({
-  supplierId: z
-    .string()
-    .trim()
-    .min(1, "Select a supplier.")
-    .regex(UUID_REGEX, "Select a valid supplier."),
-  purchaseId: z
-    .string()
-    .trim()
-    .refine(
-      (val) => val === "" || val === "__none__" || UUID_REGEX.test(val),
-      { message: "Select a valid purchase." }
-    ),
-  paymentDate: z
-    .string()
-    .trim()
-    .regex(ISO_DATE_REGEX, "Choose a valid payment date."),
-  amount: z
-    .string()
-    .trim()
-    .min(1, "Enter a cash payment amount.")
-    .refine(
-      (val) => {
-        const n = Number(val);
-        return Number.isFinite(n) && n > 0;
-      },
-      { message: "Amount must be greater than zero." }
-    ),
-  paymentMethod: z.enum([
-    "cash",
-    "bkash",
-    "nagad",
-    "rocket",
-    "bank_transfer",
-    "cod",
-    "card",
-    "credit_terms",
-  ]),
-  reference: z
-    .string()
-    .max(120, "Reference ID must be 120 characters or fewer."),
-  notes: z
-    .string()
-    .max(2000, "Notes must be 2000 characters or fewer."),
+export const paymentAllocationSchema = z.object({
+  purchaseId: z.string().trim().regex(UUID_REGEX, "Invalid purchase ID."),
+  purchaseNumber: z.string(),
+  maxDue: z.number().nonnegative(),
+  allocatedAmount: z.string().trim().refine(
+    (val) => {
+      if (!val) return true;
+      const n = Number(val);
+      return Number.isFinite(n) && n >= 0;
+    },
+    { message: "Allocation cannot be negative." }
+  ),
 });
+
+export type PaymentAllocationFormValue = z.infer<typeof paymentAllocationSchema>;
+
+export const supplierPaymentFormSchema = z
+  .object({
+    supplierId: z
+      .string()
+      .trim()
+      .min(1, "Select a supplier.")
+      .regex(UUID_REGEX, "Select a valid supplier."),
+    allocations: z
+      .array(paymentAllocationSchema)
+      .min(1, "Select at least one purchase to settle."),
+    paymentDate: z
+      .string()
+      .trim()
+      .min(1, "Select a payment date.")
+      .regex(ISO_DATE_REGEX, "Choose a valid payment date."),
+    amount: z
+      .string()
+      .trim()
+      .min(1, "Enter a cash payment amount.")
+      .refine(
+        (val) => {
+          const n = Number(val);
+          return Number.isFinite(n) && n > 0;
+        },
+        { message: "Amount must be greater than zero." }
+      ),
+    paymentMethod: z.enum([
+      "cash",
+      "bkash",
+      "nagad",
+      "rocket",
+      "bank_transfer",
+      "cod",
+      "card",
+      "credit_terms",
+    ]),
+    reference: z
+      .string()
+      .max(120, "Reference ID must be 120 characters or fewer."),
+    notes: z
+      .string()
+      .max(2000, "Notes must be 2000 characters or fewer."),
+  })
+  .superRefine((data, ctx) => {
+    const paymentAmt = roundMoney(Number(data.amount) || 0);
+    let allocatedTotal = 0;
+
+    data.allocations.forEach((row, idx) => {
+      const amt = roundMoney(Number(row.allocatedAmount) || 0);
+      if (amt < 0 || !Number.isFinite(amt)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["allocations", idx, "allocatedAmount"],
+          message: "Allocation cannot be negative.",
+        });
+        return;
+      }
+      if (amt > row.maxDue + 0.005) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["allocations", idx, "allocatedAmount"],
+          message: `Exceeds due (${row.maxDue.toFixed(2)}).`,
+        });
+      }
+      allocatedTotal = roundMoney(allocatedTotal + amt);
+    });
+
+    if (data.allocations.length > 0 && allocatedTotal <= 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["allocations"],
+        message: "Allocate a positive amount to at least one purchase.",
+      });
+    }
+
+    if (paymentAmt > 0 && allocatedTotal > paymentAmt + 0.005) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["allocations"],
+        message: "Total allocated exceeds the payment amount.",
+      });
+    }
+  });
 
 export type SupplierPaymentFormValues = z.infer<typeof supplierPaymentFormSchema>;
