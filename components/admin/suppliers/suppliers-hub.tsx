@@ -12,14 +12,18 @@ import {
   Pencil,
   Phone,
   Plus,
+  Printer,
   RefreshCw,
   RotateCcw,
+  Search,
   ShoppingBag,
   Ban,
+  X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Select,
@@ -57,6 +61,12 @@ import { SupplierFormDialog } from "./supplier-form-dialog";
 import { PurchaseDialog } from "./purchase-dialog";
 import { PaymentDialog } from "./payment-dialog";
 import { PaymentAllocationChips } from "./payment-allocation-chips";
+import { PaymentPrintDialog } from "./payment-print-dialog";
+import {
+  PaymentMobileList,
+  PurchaseMobileList,
+  SupplierMobileList,
+} from "./supplier-mobile-cards";
 import { SupplierKhataDrawer } from "./supplier-khata-drawer";
 
 const EMPTY_HUB_DATA: SupplierHubData = {
@@ -80,6 +90,7 @@ export function SuppliersHub() {
   const [paymentStatusFilter, setPaymentStatusFilter] = React.useState<"active" | "voided" | "all">(
     "active"
   );
+  const [mobileSearch, setMobileSearch] = React.useState("");
 
   // Dialog & drawer states
   const [supplierDialogOpen, setSupplierDialogOpen] = React.useState(false);
@@ -91,6 +102,8 @@ export function SuppliersHub() {
 
   const [paymentDialogOpen, setPaymentDialogOpen] = React.useState(false);
   const [editingPayment, setEditingPayment] = React.useState<HubPayment | null>(null);
+  const [printDialogOpen, setPrintDialogOpen] = React.useState(false);
+  const [printingPayment, setPrintingPayment] = React.useState<HubPayment | null>(null);
   const [defaultPaymentSupplierId, setDefaultPaymentSupplierId] = React.useState<string | undefined>();
   const [defaultPaymentPurchaseId, setDefaultPaymentPurchaseId] = React.useState<string | undefined>();
   const [defaultPaymentAmount, setDefaultPaymentAmount] = React.useState<number | undefined>();
@@ -216,6 +229,50 @@ export function SuppliersHub() {
       ),
     [filteredPayments]
   );
+
+  const mobileQuery = mobileSearch.trim().toLowerCase();
+
+  const mobileSuppliers = React.useMemo(() => {
+    if (!mobileQuery) return filteredSuppliers;
+    return filteredSuppliers.filter((s) =>
+      [s.name, s.contactName, s.phone, s.address, SUPPLIER_TYPE_LABELS[s.supplierType].en]
+        .filter(Boolean)
+        .some((val) => String(val).toLowerCase().includes(mobileQuery))
+    );
+  }, [filteredSuppliers, mobileQuery]);
+
+  const mobilePurchases = React.useMemo(() => {
+    if (!mobileQuery) return filteredPurchases;
+    return filteredPurchases.filter((p) =>
+      [
+        p.purchaseNumber,
+        p.purchaseDate,
+        p.supplierName,
+        p.notes,
+        ...p.items.map((it) => it.itemName),
+      ]
+        .filter(Boolean)
+        .some((val) => String(val).toLowerCase().includes(mobileQuery))
+    );
+  }, [filteredPurchases, mobileQuery]);
+
+  const mobilePayments = React.useMemo(() => {
+    if (!mobileQuery) return filteredPayments;
+    return filteredPayments.filter((pay) =>
+      [
+        pay.paymentNumber,
+        pay.paymentDate,
+        pay.supplierName,
+        pay.paymentMethod,
+        pay.reference,
+        pay.notes,
+        pay.paidBy,
+        ...pay.allocations.map((a) => a.purchaseNumber),
+      ]
+        .filter(Boolean)
+        .some((val) => String(val).toLowerCase().includes(mobileQuery))
+    );
+  }, [filteredPayments, mobileQuery]);
 
   const hasPurchaseFilters = supplierFilter !== "all" || purchaseStatusFilter !== "active";
   const hasPaymentFilters = supplierFilter !== "all" || paymentStatusFilter !== "active";
@@ -725,9 +782,24 @@ export function SuppliersHub() {
           const pay = row.original;
           if (pay.status === "voided") {
             return (
-              <Badge variant="outline" className="text-[10px] text-destructive">
-                Voided
-              </Badge>
+              <div className="flex items-center justify-end gap-1">
+                <Badge variant="outline" className="text-[10px] text-destructive">
+                  Voided
+                </Badge>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                  onClick={() => {
+                    setPrintingPayment(pay);
+                    setPrintDialogOpen(true);
+                  }}
+                  aria-label={`Print voided voucher for ${pay.paymentNumber}`}
+                >
+                  <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                </Button>
+              </div>
             );
           }
           return (
@@ -739,6 +811,14 @@ export function SuppliersHub() {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-40">
+                <DropdownMenuItem
+                  onClick={() => {
+                    setPrintingPayment(pay);
+                    setPrintDialogOpen(true);
+                  }}
+                >
+                  <Printer className="h-3.5 w-3.5 mr-2" aria-hidden="true" /> Print Receipt
+                </DropdownMenuItem>
                 <DropdownMenuItem
                   onClick={() => {
                     setEditingPayment(pay);
@@ -804,59 +884,73 @@ export function SuppliersHub() {
     <div className="space-y-4 sm:space-y-5">
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
-            {hub.canManage
-              ? "Supplier Ledger & Cash Payments"
-              : "Supplier Directory"}
-          </h1>
-          <p className="text-xs sm:text-sm text-muted-foreground">
-            {hub.canManage
-              ? "Track gachi & mill purchases (product, qty, price, date) alongside cash payouts and running balances."
-              : "Registered gachis, sugar mills, and raw material suppliers."}
-          </p>
-        </div>
-
-        {hub.canManage && (
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-start justify-between gap-2 min-w-0">
+          <div className="min-w-0">
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
+              {hub.canManage
+                ? "Supplier Ledger & Cash Payments"
+                : "Supplier Directory"}
+            </h1>
+            <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
+              {hub.canManage
+                ? "Track gachi & mill purchases (product, qty, price, date) alongside cash payouts and running balances."
+                : "Registered gachis, sugar mills, and raw material suppliers."}
+            </p>
+          </div>
+          {hub.canManage && (
             <Button
-              size="sm"
+              size="icon"
               variant="outline"
               onClick={() => refetch()}
               disabled={isFetching}
               aria-label="Refresh supplier ledger"
-              className="shrink-0 sm:border-transparent sm:bg-transparent sm:hover:bg-accent"
+              className="h-10 w-10 shrink-0 sm:hidden"
+            >
+              <RefreshCw className={cn("h-4 w-4", isFetching && "animate-spin")} />
+            </Button>
+          )}
+        </div>
+
+        {hub.canManage && (
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center shrink-0">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => refetch()}
+              disabled={isFetching}
+              aria-label="Refresh supplier ledger"
+              className="hidden sm:inline-flex shrink-0"
             >
               <RefreshCw className={cn("h-4 w-4", isFetching && "animate-spin")} />
             </Button>
             <Button
               size="sm"
               variant="outline"
-              className="flex-1 sm:flex-none"
+              className="col-span-2 sm:col-span-1 min-h-10 sm:min-h-0 sm:h-8"
               onClick={() => {
                 setEditingSupplier(null);
                 setSupplierDialogOpen(true);
               }}
             >
-              <Building2 className="h-4 w-4 mr-1.5" />
+              <Building2 className="h-4 w-4 mr-1.5" aria-hidden="true" />
               Add Supplier
             </Button>
             <Button
               size="sm"
-              className="basis-[calc(50%-0.25rem)] sm:basis-auto flex-1 sm:flex-none bg-amber-700 hover:bg-amber-800 text-white"
+              className="min-h-10 sm:min-h-0 sm:h-8 bg-amber-700 hover:bg-amber-800 text-white"
               onClick={() => openPurchaseFor()}
               disabled={hub.suppliers.length === 0}
             >
-              <ShoppingBag className="h-4 w-4 mr-1.5" />
+              <ShoppingBag className="h-4 w-4 mr-1.5" aria-hidden="true" />
               Record Purchase
             </Button>
             <Button
               size="sm"
-              className="basis-[calc(50%-0.25rem)] sm:basis-auto flex-1 sm:flex-none bg-emerald-700 hover:bg-emerald-800 text-white"
+              className="min-h-10 sm:min-h-0 sm:h-8 bg-emerald-700 hover:bg-emerald-800 text-white"
               onClick={() => openPaymentFor()}
               disabled={hub.suppliers.length === 0}
             >
-              <Banknote className="h-4 w-4 mr-1.5" />
+              <Banknote className="h-4 w-4 mr-1.5" aria-hidden="true" />
               Pay Cash
             </Button>
           </div>
@@ -869,10 +963,10 @@ export function SuppliersHub() {
           Purchase prices and cash payout ledgers are restricted to Owner, Admin, and Manager roles.
         </div>
       ) : (
-        <div className="grid grid-cols-2 lg:grid-cols-4 rounded-xl border bg-card overflow-hidden [&>*]:p-3 [&>*]:sm:p-4 [&>*:nth-child(odd)]:border-r [&>*:nth-child(n+3)]:border-t lg:[&>*:nth-child(n+3)]:border-t-0 lg:[&>*:not(:last-child)]:border-r">
+        <div className="grid grid-cols-2 lg:grid-cols-4 rounded-xl border bg-card overflow-hidden [&>*]:min-w-0 [&>*]:p-3 [&>*]:sm:p-4 [&>*:nth-child(odd)]:border-r [&>*:nth-child(n+3)]:border-t lg:[&>*:nth-child(n+3)]:border-t-0 lg:[&>*:not(:last-child)]:border-r">
           <div>
             <p className="text-[11px] sm:text-xs text-muted-foreground">Total Purchased</p>
-            <p className="text-base sm:text-xl font-bold font-mono tabular-nums mt-1 text-foreground">
+            <p className="text-sm sm:text-xl font-bold font-mono tabular-nums mt-1 text-foreground truncate">
               {formatBDT(summary.totalPurchased)}
             </p>
             <p className="text-[11px] text-muted-foreground mt-0.5">
@@ -882,7 +976,7 @@ export function SuppliersHub() {
 
           <div>
             <p className="text-[11px] sm:text-xs text-muted-foreground">Cash Paid</p>
-            <p className="text-base sm:text-xl font-bold font-mono tabular-nums mt-1 text-emerald-700 dark:text-emerald-400">
+            <p className="text-sm sm:text-xl font-bold font-mono tabular-nums mt-1 text-emerald-700 dark:text-emerald-400 truncate">
               {formatBDT(summary.totalPaid)}
             </p>
             <p className="text-[11px] text-muted-foreground mt-0.5">
@@ -893,7 +987,7 @@ export function SuppliersHub() {
           <div>
             <p className="text-[11px] sm:text-xs text-muted-foreground">Total Payable Due</p>
             <p
-              className={`text-base sm:text-xl font-bold font-mono tabular-nums mt-1 ${
+              className={`text-sm sm:text-xl font-bold font-mono tabular-nums mt-1 truncate ${
                 summary.totalDue > 0
                   ? "text-rose-700 dark:text-rose-400"
                   : "text-foreground"
@@ -908,7 +1002,7 @@ export function SuppliersHub() {
 
           <div>
             <p className="text-[11px] sm:text-xs text-muted-foreground">Active Suppliers</p>
-            <p className="text-base sm:text-xl font-bold font-mono tabular-nums mt-1 text-foreground">
+            <p className="text-sm sm:text-xl font-bold font-mono tabular-nums mt-1 text-foreground truncate">
               {summary.activeCount}
             </p>
             <p className="text-[11px] text-muted-foreground mt-0.5">
@@ -920,12 +1014,27 @@ export function SuppliersHub() {
 
       {/* Main Content */}
       {!hub.canManage ? (
-        <DataTable
-          columns={supplierColumns}
-          data={hub.suppliers}
-          searchPlaceholder="Search supplier name, phone, address..."
-          emptyMessage="No suppliers registered yet."
-        />
+        <>
+          <div className="md:hidden">
+            <SupplierMobileList
+              suppliers={hub.suppliers}
+              canManage={false}
+              onOpenKhata={() => {}}
+              onBuy={() => {}}
+              onPay={() => {}}
+              onEdit={() => {}}
+              emptyMessage="No suppliers registered yet."
+            />
+          </div>
+          <div className="hidden md:block">
+            <DataTable
+              columns={supplierColumns}
+              data={hub.suppliers}
+              searchPlaceholder="Search supplier name, phone, address..."
+              emptyMessage="No suppliers registered yet."
+            />
+          </div>
+        </>
       ) : (
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
           <div className="flex flex-col gap-2 border-b border-border lg:flex-row lg:items-end lg:justify-between">
@@ -1009,7 +1118,7 @@ export function SuppliersHub() {
               </TabsList>
             </div>
 
-            <div className="hidden lg:flex items-center gap-2 pb-2.5 text-xs text-muted-foreground whitespace-nowrap">
+            <div className="flex items-center gap-2 pb-2.5 px-0.5 text-xs text-muted-foreground lg:whitespace-nowrap">
               {activeTab === "suppliers" && (
                 <span>
                   {summary.dueCount > 0 ? (
@@ -1060,22 +1169,38 @@ export function SuppliersHub() {
             </div>
           </div>
 
-          <TabsContent value="suppliers" className="mt-0">
-            <DataTable
-              columns={supplierColumns}
-              data={filteredSuppliers}
-              searchPlaceholder="Search supplier name, phone, area..."
-              onRowClick={(s) => setKhataSupplierId(s.id)}
-              toolbarPrefix={
-                hub.suppliers.length > 0 ? (
-                  <div className="flex w-full sm:w-auto flex-wrap items-center gap-2">
+          <TabsContent value="suppliers" className="mt-0 space-y-3">
+            {/* Mobile Search & Filter + Cards */}
+            <div className="md:hidden space-y-2.5">
+              {hub.suppliers.length > 0 && (
+                <div className="space-y-2">
+                  <div className="relative">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                    <Input
+                      placeholder="Search supplier name, phone, area..."
+                      value={mobileSearch}
+                      onChange={(e) => setMobileSearch(e.target.value)}
+                      className="pl-9 pr-9 h-10 text-xs"
+                    />
+                    {mobileSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setMobileSearch("")}
+                        aria-label="Clear search"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-muted-foreground hover:text-foreground"
+                      >
+                        <X className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
                     <Select
                       value={balanceFilter}
                       onValueChange={(v) =>
                         setBalanceFilter((v as "all" | "due" | "advance" | "settled") || "all")
                       }
                     >
-                      <SelectTrigger className="h-8 flex-1 sm:flex-none sm:w-40 text-xs" aria-label="Filter by balance status">
+                      <SelectTrigger className="h-10 flex-1 text-xs" aria-label="Filter by balance status">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -1085,27 +1210,86 @@ export function SuppliersHub() {
                         <SelectItem value="settled" className="text-xs">Settled</SelectItem>
                       </SelectContent>
                     </Select>
-
                     {balanceFilter !== "all" && (
                       <Button
                         type="button"
                         size="sm"
                         variant="ghost"
-                        className="h-8 px-2 text-xs text-muted-foreground"
+                        className="h-10 px-2.5 text-xs text-muted-foreground"
                         onClick={() => setBalanceFilter("all")}
                       >
-                        <RotateCcw className="h-3.5 w-3.5 mr-1" /> Reset
+                        <RotateCcw className="h-3.5 w-3.5 mr-1" aria-hidden="true" /> Reset
                       </Button>
                     )}
                   </div>
-                ) : null
-              }
-              emptyMessage={
-                balanceFilter !== "all"
-                  ? "No suppliers match this balance filter."
-                  : "No suppliers registered yet. Add a supplier to start recording purchases and cash payments."
-              }
-            />
+                </div>
+              )}
+              <SupplierMobileList
+                suppliers={mobileSuppliers}
+                canManage={hub.canManage}
+                onOpenKhata={(id) => setKhataSupplierId(id)}
+                onBuy={(id) => openPurchaseFor(id)}
+                onPay={(id) => openPaymentFor(id)}
+                onEdit={(s) => {
+                  setEditingSupplier(s);
+                  setSupplierDialogOpen(true);
+                }}
+                emptyMessage={
+                  balanceFilter !== "all" || mobileQuery
+                    ? "No suppliers match this filter."
+                    : "No suppliers registered yet. Add a supplier to start recording purchases and cash payments."
+                }
+              />
+            </div>
+
+            {/* Desktop DataTable */}
+            <div className="hidden md:block">
+              <DataTable
+                columns={supplierColumns}
+                data={filteredSuppliers}
+                searchPlaceholder="Search supplier name, phone, area..."
+                onRowClick={(s) => setKhataSupplierId(s.id)}
+                toolbarPrefix={
+                  hub.suppliers.length > 0 ? (
+                    <div className="flex w-full sm:w-auto flex-wrap items-center gap-2">
+                      <Select
+                        value={balanceFilter}
+                        onValueChange={(v) =>
+                          setBalanceFilter((v as "all" | "due" | "advance" | "settled") || "all")
+                        }
+                      >
+                        <SelectTrigger className="h-8 flex-1 sm:flex-none sm:w-40 text-xs" aria-label="Filter by balance status">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="all" className="text-xs">All Balances</SelectItem>
+                          <SelectItem value="due" className="text-xs">Payable Due</SelectItem>
+                          <SelectItem value="advance" className="text-xs">Advance Paid</SelectItem>
+                          <SelectItem value="settled" className="text-xs">Settled</SelectItem>
+                        </SelectContent>
+                      </Select>
+
+                      {balanceFilter !== "all" && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-8 px-2 text-xs text-muted-foreground"
+                          onClick={() => setBalanceFilter("all")}
+                        >
+                          <RotateCcw className="h-3.5 w-3.5 mr-1" /> Reset
+                        </Button>
+                      )}
+                    </div>
+                  ) : null
+                }
+                emptyMessage={
+                  balanceFilter !== "all"
+                    ? "No suppliers match this balance filter."
+                    : "No suppliers registered yet. Add a supplier to start recording purchases and cash payments."
+                }
+              />
+            </div>
           </TabsContent>
 
           <TabsContent value="purchases" className="mt-0">
@@ -1144,33 +1328,67 @@ export function SuppliersHub() {
                 </div>
               </div>
             ) : (
-              <DataTable
-                columns={purchaseColumns}
-                data={filteredPurchases}
-                searchPlaceholder="Search purchase #, supplier, notes..."
-                toolbarPrefix={
-                  <div className="flex w-full sm:w-auto flex-wrap items-center gap-2">
-                    <Select
-                      value={supplierFilter}
-                      onValueChange={(v) => setSupplierFilter(v || "all")}
-                    >
-                      <SelectTrigger className="h-8 flex-1 min-w-[140px] sm:flex-none sm:w-44 text-xs" aria-label="Filter purchases by supplier">
-                        <SelectValue placeholder="All suppliers" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="all" className="text-xs">All Suppliers</SelectItem>
-                        {hub.suppliers.map((s) => (
-                          <SelectItem key={s.id} value={s.id} className="text-xs">
-                            {s.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+              <>
+                {/* Mobile Search & Filters + Cards */}
+                <div className="md:hidden space-y-2.5">
+                  <div className="space-y-2">
+                    <div className="relative">
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                      <Input
+                        placeholder="Search purchase #, supplier, item..."
+                        value={mobileSearch}
+                        onChange={(e) => setMobileSearch(e.target.value)}
+                        className="pl-9 pr-9 h-10 text-xs"
+                      />
+                      {mobileSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setMobileSearch("")}
+                          aria-label="Clear search"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-muted-foreground hover:text-foreground"
+                        >
+                          <X className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <Select
+                        value={supplierFilter}
+                        onValueChange={(v) => setSupplierFilter(v || "all")}
+                      >
+                        <SelectTrigger className="h-10 flex-1 text-xs" aria-label="Filter purchases by supplier">
+                          <SelectValue placeholder="All suppliers" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="all" className="text-xs">All Suppliers</SelectItem>
+                          {hub.suppliers.map((s) => (
+                            <SelectItem key={s.id} value={s.id} className="text-xs">
+                              {s.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      {hasPurchaseFilters && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-10 px-2.5 text-xs text-muted-foreground"
+                          onClick={() => {
+                            setSupplierFilter("all");
+                            setPurchaseStatusFilter("active");
+                          }}
+                        >
+                          <RotateCcw className="h-3.5 w-3.5 mr-1" aria-hidden="true" /> Reset
+                        </Button>
+                      )}
+                    </div>
 
                     <div
                       role="group"
                       aria-label="Filter purchases by payment status"
-                      className="inline-flex max-w-full overflow-x-auto items-center rounded-lg border bg-muted/40 p-0.5 gap-0.5"
+                      className="grid grid-cols-4 rounded-lg border bg-muted/40 p-0.5 gap-0.5"
                     >
                       {(
                         [
@@ -1187,7 +1405,7 @@ export function SuppliersHub() {
                             type="button"
                             onClick={() => setPurchaseStatusFilter(opt.value)}
                             className={cn(
-                              "inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs whitespace-nowrap transition-colors cursor-pointer",
+                              "inline-flex flex-col items-center justify-center rounded-md px-1 py-1.5 text-[11px] leading-tight transition-colors cursor-pointer",
                               isSelected
                                 ? "bg-background text-foreground shadow-xs font-medium"
                                 : "text-muted-foreground hover:text-foreground"
@@ -1195,31 +1413,119 @@ export function SuppliersHub() {
                           >
                             <span>{opt.label}</span>
                             <span className="font-mono tabular-nums text-[10px] opacity-75">
-                              ({opt.count})
+                              {opt.count}
                             </span>
                           </button>
                         );
                       })}
                     </div>
-
-                    {hasPurchaseFilters && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        className="h-8 px-2 text-xs text-muted-foreground"
-                        onClick={() => {
-                          setSupplierFilter("all");
-                          setPurchaseStatusFilter("active");
-                        }}
-                      >
-                        <RotateCcw className="h-3.5 w-3.5 mr-1" /> Reset
-                      </Button>
-                    )}
                   </div>
-                }
-                emptyMessage="No purchases match the selected supplier or status filter."
-              />
+
+                  <PurchaseMobileList
+                    purchases={mobilePurchases}
+                    onMarkPaid={(p) =>
+                      openPaymentFor(p.supplierId, {
+                        purchaseId: p.id,
+                        amount: p.remainingDue,
+                      })
+                    }
+                    onPaySupplier={(id) => openPaymentFor(id)}
+                    onEdit={(p) => {
+                      setEditingPurchase(p);
+                      setDefaultPurchaseSupplierId(undefined);
+                      setPurchaseDialogOpen(true);
+                    }}
+                    onVoid={(p) =>
+                      setVoidTarget({
+                        kind: "purchase",
+                        id: p.id,
+                        label: p.purchaseNumber,
+                      })
+                    }
+                    emptyMessage="No purchases match the selected supplier or status filter."
+                  />
+                </div>
+
+                {/* Desktop DataTable */}
+                <div className="hidden md:block">
+                  <DataTable
+                    columns={purchaseColumns}
+                    data={filteredPurchases}
+                    searchPlaceholder="Search purchase #, supplier, notes..."
+                    toolbarPrefix={
+                      <div className="flex w-full sm:w-auto flex-wrap items-center gap-2">
+                        <Select
+                          value={supplierFilter}
+                          onValueChange={(v) => setSupplierFilter(v || "all")}
+                        >
+                          <SelectTrigger className="h-8 flex-1 min-w-[140px] sm:flex-none sm:w-44 text-xs" aria-label="Filter purchases by supplier">
+                            <SelectValue placeholder="All suppliers" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="all" className="text-xs">All Suppliers</SelectItem>
+                            {hub.suppliers.map((s) => (
+                              <SelectItem key={s.id} value={s.id} className="text-xs">
+                                {s.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+
+                        <div
+                          role="group"
+                          aria-label="Filter purchases by payment status"
+                          className="inline-flex max-w-full overflow-x-auto items-center rounded-lg border bg-muted/40 p-0.5 gap-0.5"
+                        >
+                          {(
+                            [
+                              { value: "active", label: "Active", count: activePurchaseCount },
+                              { value: "paid", label: "Paid", count: paidPurchaseCount },
+                              { value: "voided", label: "Voided", count: voidedPurchaseCount },
+                              { value: "all", label: "All", count: hub.purchases.length },
+                            ] as const
+                          ).map((opt) => {
+                            const isSelected = purchaseStatusFilter === opt.value;
+                            return (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                onClick={() => setPurchaseStatusFilter(opt.value)}
+                                className={cn(
+                                  "inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs whitespace-nowrap transition-colors cursor-pointer",
+                                  isSelected
+                                    ? "bg-background text-foreground shadow-xs font-medium"
+                                    : "text-muted-foreground hover:text-foreground"
+                                )}
+                              >
+                                <span>{opt.label}</span>
+                                <span className="font-mono tabular-nums text-[10px] opacity-75">
+                                  ({opt.count})
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {hasPurchaseFilters && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-8 px-2 text-xs text-muted-foreground"
+                            onClick={() => {
+                              setSupplierFilter("all");
+                              setPurchaseStatusFilter("active");
+                            }}
+                          >
+                            <RotateCcw className="h-3.5 w-3.5 mr-1" /> Reset
+                          </Button>
+                        )}
+                      </div>
+                    }
+                    emptyMessage="No purchases match the selected supplier or status filter."
+                  />
+                </div>
+              </>
             )}
           </TabsContent>
 
@@ -1259,63 +1565,198 @@ export function SuppliersHub() {
                 </div>
               </div>
             ) : (
-              <DataTable
-                columns={paymentColumns}
-                data={filteredPayments}
-                searchPlaceholder="Search payment #, supplier, notes..."
-                toolbarPrefix={
-                  <div className="flex w-full sm:w-auto flex-wrap items-center gap-2">
-                    <Select
-                      value={supplierFilter}
-                      onValueChange={(v) => setSupplierFilter(v || "all")}
-                    >
-                      <SelectTrigger className="h-8 flex-1 min-w-[140px] sm:flex-none sm:w-44 text-xs" aria-label="Filter payments by supplier">
-                        <SelectValue placeholder="All suppliers" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="all" className="text-xs">All Suppliers</SelectItem>
-                        {hub.suppliers.map((s) => (
-                          <SelectItem key={s.id} value={s.id} className="text-xs">
-                            {s.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+              <>
+                {/* Mobile Search & Filters + Cards */}
+                <div className="md:hidden space-y-2.5">
+                  <div className="space-y-2">
+                    <div className="relative">
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                      <Input
+                        placeholder="Search payment #, supplier, purchase..."
+                        value={mobileSearch}
+                        onChange={(e) => setMobileSearch(e.target.value)}
+                        className="pl-9 pr-9 h-10 text-xs"
+                      />
+                      {mobileSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setMobileSearch("")}
+                          aria-label="Clear search"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-muted-foreground hover:text-foreground"
+                        >
+                          <X className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
 
-                    <Select
-                      value={paymentStatusFilter}
-                      onValueChange={(v) =>
-                        setPaymentStatusFilter((v as "active" | "voided" | "all") || "active")
-                      }
-                    >
-                      <SelectTrigger className="h-8 w-28 sm:w-32 text-xs" aria-label="Filter payments by status">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="active" className="text-xs">Active</SelectItem>
-                        <SelectItem value="voided" className="text-xs">Voided</SelectItem>
-                        <SelectItem value="all" className="text-xs">All Statuses</SelectItem>
-                      </SelectContent>
-                    </Select>
+                    <div className="grid grid-cols-2 gap-2">
+                      <Select
+                        value={supplierFilter}
+                        onValueChange={(v) => setSupplierFilter(v || "all")}
+                      >
+                        <SelectTrigger className="h-10 w-full text-xs" aria-label="Filter payments by supplier">
+                          <SelectValue placeholder="All suppliers" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="all" className="text-xs">All Suppliers</SelectItem>
+                          {hub.suppliers.map((s) => (
+                            <SelectItem key={s.id} value={s.id} className="text-xs">
+                              {s.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
 
-                    {hasPaymentFilters && (
+                      <Select
+                        value={paymentStatusFilter}
+                        onValueChange={(v) =>
+                          setPaymentStatusFilter((v as "active" | "voided" | "all") || "active")
+                        }
+                      >
+                        <SelectTrigger className="h-10 w-full text-xs" aria-label="Filter payments by status">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="active" className="text-xs">Active</SelectItem>
+                          <SelectItem value="voided" className="text-xs">Voided</SelectItem>
+                          <SelectItem value="all" className="text-xs">All Statuses</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    <div className="flex items-center gap-2">
                       <Button
                         type="button"
                         size="sm"
-                        variant="ghost"
-                        className="h-8 px-2 text-xs text-muted-foreground"
+                        variant="outline"
+                        className="flex-1 min-h-10 text-xs"
+                        disabled={filteredPayments.length === 0}
                         onClick={() => {
-                          setSupplierFilter("all");
-                          setPaymentStatusFilter("active");
+                          setPrintingPayment(null);
+                          setPrintDialogOpen(true);
                         }}
                       >
-                        <RotateCcw className="h-3.5 w-3.5 mr-1" /> Reset
+                        <Printer className="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
+                        Print Report ({filteredPayments.length})
                       </Button>
-                    )}
+                      {hasPaymentFilters && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="min-h-10 px-2.5 text-xs text-muted-foreground"
+                          onClick={() => {
+                            setSupplierFilter("all");
+                            setPaymentStatusFilter("active");
+                          }}
+                        >
+                          <RotateCcw className="h-3.5 w-3.5 mr-1" aria-hidden="true" /> Reset
+                        </Button>
+                      )}
+                    </div>
                   </div>
-                }
-                emptyMessage="No cash payments match the selected supplier or status filter."
-              />
+
+                  <PaymentMobileList
+                    payments={mobilePayments}
+                    onPrint={(pay) => {
+                      setPrintingPayment(pay);
+                      setPrintDialogOpen(true);
+                    }}
+                    onEdit={(pay) => {
+                      setEditingPayment(pay);
+                      setDefaultPaymentSupplierId(undefined);
+                      setDefaultPaymentPurchaseId(undefined);
+                      setDefaultPaymentAmount(undefined);
+                      setDefaultPaymentSelectAll(false);
+                      setPaymentDialogOpen(true);
+                    }}
+                    onVoid={(pay) =>
+                      setVoidTarget({
+                        kind: "payment",
+                        id: pay.id,
+                        label: pay.paymentNumber,
+                      })
+                    }
+                    emptyMessage="No cash payments match the selected supplier or status filter."
+                  />
+                </div>
+
+                {/* Desktop DataTable */}
+                <div className="hidden md:block">
+                  <DataTable
+                    columns={paymentColumns}
+                    data={filteredPayments}
+                    searchPlaceholder="Search payment #, supplier, notes..."
+                    toolbarPrefix={
+                      <div className="flex w-full sm:w-auto flex-wrap items-center gap-2">
+                        <Select
+                          value={supplierFilter}
+                          onValueChange={(v) => setSupplierFilter(v || "all")}
+                        >
+                          <SelectTrigger className="h-8 flex-1 min-w-[140px] sm:flex-none sm:w-44 text-xs" aria-label="Filter payments by supplier">
+                            <SelectValue placeholder="All suppliers" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="all" className="text-xs">All Suppliers</SelectItem>
+                            {hub.suppliers.map((s) => (
+                              <SelectItem key={s.id} value={s.id} className="text-xs">
+                                {s.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+
+                        <Select
+                          value={paymentStatusFilter}
+                          onValueChange={(v) =>
+                            setPaymentStatusFilter((v as "active" | "voided" | "all") || "active")
+                          }
+                        >
+                          <SelectTrigger className="h-8 w-28 sm:w-32 text-xs" aria-label="Filter payments by status">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="active" className="text-xs">Active</SelectItem>
+                            <SelectItem value="voided" className="text-xs">Voided</SelectItem>
+                            <SelectItem value="all" className="text-xs">All Statuses</SelectItem>
+                          </SelectContent>
+                        </Select>
+
+                        {hasPaymentFilters && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-8 px-2 text-xs text-muted-foreground"
+                            onClick={() => {
+                              setSupplierFilter("all");
+                              setPaymentStatusFilter("active");
+                            }}
+                          >
+                            <RotateCcw className="h-3.5 w-3.5 mr-1" /> Reset
+                          </Button>
+                        )}
+
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-8 px-2.5 text-xs"
+                          disabled={filteredPayments.length === 0}
+                          onClick={() => {
+                            setPrintingPayment(null);
+                            setPrintDialogOpen(true);
+                          }}
+                        >
+                          <Printer className="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
+                          Print
+                        </Button>
+                      </div>
+                    }
+                    emptyMessage="No cash payments match the selected supplier or status filter."
+                  />
+                </div>
+              </>
             )}
           </TabsContent>
         </Tabs>
@@ -1358,6 +1799,26 @@ export function SuppliersHub() {
             defaultAmount={defaultPaymentAmount}
             defaultSelectAll={defaultPaymentSelectAll}
             payment={editingPayment}
+          />
+
+          <PaymentPrintDialog
+            open={printDialogOpen}
+            onOpenChange={(v) => {
+              setPrintDialogOpen(v);
+              if (!v) setPrintingPayment(null);
+            }}
+            payment={printingPayment}
+            payments={filteredPayments}
+            purchases={hub.purchases}
+            suppliers={hub.suppliers}
+            filterSummary={[
+              supplierFilter === "all"
+                ? "All Suppliers"
+                : `Supplier: ${hub.suppliers.find((s) => s.id === supplierFilter)?.name || "Selected"}`,
+              paymentStatusFilter === "all"
+                ? "All Statuses"
+                : `Status: ${paymentStatusFilter === "active" ? "Active" : "Voided"}`,
+            ].join(" · ")}
           />
 
           <SupplierKhataDrawer

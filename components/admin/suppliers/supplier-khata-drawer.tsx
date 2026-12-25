@@ -183,14 +183,14 @@ export function SupplierKhataDrawer({
           <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 pt-3">
             <Button
               size="sm"
-              className="h-8 w-full sm:w-auto text-xs bg-amber-700 hover:bg-amber-800 text-white"
+              className="min-h-10 sm:min-h-0 sm:h-8 w-full sm:w-auto text-xs bg-amber-700 hover:bg-amber-800 text-white"
               onClick={() => onRecordPurchase(supplier.id)}
             >
               <Plus className="h-3.5 w-3.5 mr-1" aria-hidden="true" /> Record Purchase
             </Button>
             <Button
               size="sm"
-              className="h-8 w-full sm:w-auto text-xs bg-emerald-700 hover:bg-emerald-800 text-white"
+              className="min-h-10 sm:min-h-0 sm:h-8 w-full sm:w-auto text-xs bg-emerald-700 hover:bg-emerald-800 text-white"
               onClick={() => onRecordPayment(supplier.id)}
             >
               <Banknote className="h-3.5 w-3.5 mr-1" aria-hidden="true" /> Pay Cash
@@ -199,7 +199,7 @@ export function SupplierKhataDrawer({
               <Button
                 size="sm"
                 variant="outline"
-                className="col-span-2 sm:col-span-1 h-8 w-full sm:w-auto text-xs text-emerald-700 dark:text-emerald-400 border-emerald-600/30 hover:bg-emerald-500/10"
+                className="col-span-2 sm:col-span-1 min-h-10 sm:min-h-0 sm:h-8 w-full sm:w-auto text-xs text-emerald-700 dark:text-emerald-400 border-emerald-600/30 hover:bg-emerald-500/10"
                 onClick={() => onPayAllDue(supplier.id)}
               >
                 <CheckCheck className="h-3.5 w-3.5 mr-1" aria-hidden="true" />
@@ -220,8 +220,90 @@ export function SupplierKhataDrawer({
               No purchases or cash payments recorded for {supplier.name} yet.
             </div>
           ) : (
-            <div className="rounded-lg border overflow-hidden">
-              <Table className="min-w-[540px]">
+            <>
+              {/* Mobile Khata Entry Cards */}
+              <div className="sm:hidden space-y-2">
+                {khata.entries.map((entry) => {
+                  const isVoided = entry.status === "voided";
+                  return (
+                    <div
+                      key={entry.id}
+                      className={`rounded-lg border bg-card p-3 space-y-2 text-xs ${
+                        isVoided ? "opacity-55" : ""
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-mono text-[11px] font-medium text-foreground">
+                            {entry.date || "Opening"} · {entry.refNumber}
+                          </div>
+                          <p
+                            className={`font-medium text-foreground mt-0.5 leading-snug ${
+                              isVoided ? "line-through" : ""
+                            }`}
+                          >
+                            {entry.description}
+                          </p>
+                        </div>
+                        {isVoided && (
+                          <Badge variant="outline" className="text-[10px] text-destructive shrink-0">
+                            Voided
+                          </Badge>
+                        )}
+                      </div>
+
+                      {entry.kind === "payment" &&
+                        ((entry.allocations && entry.allocations.length > 0) ||
+                          (entry.unallocatedAmount ?? 0) > 0.005) && (
+                          <PaymentAllocationChips
+                            allocations={entry.allocations}
+                            unallocatedAmount={entry.unallocatedAmount}
+                            compact
+                          />
+                        )}
+
+                      {entry.meta && (
+                        <p className="text-[11px] text-muted-foreground">{entry.meta}</p>
+                      )}
+
+                      <div className="grid grid-cols-3 gap-2 rounded-md border bg-muted/20 px-2.5 py-1.5 font-mono tabular-nums text-[11px]">
+                        <div>
+                          <p className="text-[10px] text-muted-foreground font-sans">Purchase</p>
+                          <p className="font-medium text-foreground">
+                            {entry.debit > 0 ? formatBDT(entry.debit) : "—"}
+                          </p>
+                        </div>
+                        <div className="text-center">
+                          <p className="text-[10px] text-muted-foreground font-sans">Paid</p>
+                          <p className="font-medium text-emerald-700 dark:text-emerald-400">
+                            {entry.credit > 0 ? formatBDT(entry.credit) : "—"}
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <p className="text-[10px] text-muted-foreground font-sans">Balance</p>
+                          <p
+                            className={`font-semibold ${
+                              entry.runningBalance > 0
+                                ? "text-rose-700 dark:text-rose-400"
+                                : entry.runningBalance < 0
+                                  ? "text-emerald-700 dark:text-emerald-400"
+                                  : "text-muted-foreground"
+                            }`}
+                          >
+                            {entry.runningBalance < 0
+                              ? `${formatBDT(Math.abs(entry.runningBalance))} Adv`
+                              : formatBDT(entry.runningBalance)}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Desktop/Tablet Khata Table */}
+              <div className="hidden sm:block rounded-lg border overflow-x-auto">
+                <Table className="min-w-[540px]">
                 <TableHeader>
                   <TableRow className="bg-muted/30">
                     <TableHead className="text-[11px]">Date & Ref</TableHead>
@@ -292,6 +374,7 @@ export function SupplierKhataDrawer({
                 </TableBody>
               </Table>
             </div>
+            </>
           )}
         </div>
       </SheetContent>

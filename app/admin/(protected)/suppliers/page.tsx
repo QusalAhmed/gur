@@ -32,7 +32,7 @@ async function AdminSuppliersContent() {
   });
 
   return (
-    <div className="p-1.5 sm:p-4 lg:p-6 max-w-7xl mx-auto">
+    <div className="p-3 sm:p-4 lg:p-6 max-w-7xl mx-auto">
       <HydrationBoundary state={dehydrate(queryClient)}>
         <SuppliersHub />
       </HydrationBoundary>

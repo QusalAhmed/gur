@@ -298,7 +298,8 @@
   }
 
   html[data-print-page="orders"] body > *:not(#orders-print-root),
-  html[data-print-page="checklist"] body > *:not(#order-checklist-thermal-print) {
+  html[data-print-page="checklist"] body > *:not(#order-checklist-thermal-print),
+  html[data-print-page="supplier-payments"] body > *:not(#supplier-payments-print-root) {
     display: none !important;
   }
 
@@ -309,7 +310,11 @@
   #order-checklist-thermal-print,
   #order-checklist-thermal-print *,
   #order-checklist-thermal-print *:before,
-  #order-checklist-thermal-print *:after {
+  #order-checklist-thermal-print *:after,
+  #supplier-payments-print-root,
+  #supplier-payments-print-root *,
+  #supplier-payments-print-root *:before,
+  #supplier-payments-print-root *:after {
     box-sizing: border-box !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
@@ -427,6 +432,19 @@
     padding: 0mm 1mm 3mm 1mm !important;
     background: #ffffff !important;
     color: #000000 !important;
+    font-family: var(--font-roboto), Roboto, var(--font-anek-bangla), "Anek Bangla", "Noto Sans Bengali", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+  }
+
+  /* Supplier Cash Payment Voucher / Statement */
+  #supplier-payments-print-root {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #111827 !important;
     font-family: var(--font-roboto), Roboto, var(--font-anek-bangla), "Anek Bangla", "Noto Sans Bengali", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
   }
 }
